@@ -22,7 +22,7 @@ function splitLinearIssueUrl(url: string): { org: string; identifier: string } |
   return m ? { org: m[1]!, identifier: m[2]! } : null;
 }
 
-/** Extract the issue identifier (e.g. "NAT-2061") from a Linear issue URL.
+/** Extract the issue identifier (e.g. "ENG-2061") from a Linear issue URL.
  *  Returns null for anything that isn't a linear.app issue URL. */
 export function parseLinearIssueUrl(url: string): string | null {
   return splitLinearIssueUrl(url)?.identifier ?? null;

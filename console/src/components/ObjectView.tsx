@@ -20,7 +20,9 @@ import { stripLabel, type Item, type ObjectDetail } from "../api/types.js";
 import {
   DueCell,
   LaneCell,
+  IssuesCell,
   LinkCell,
+  parseLinear,
   PriorityCell,
   ProgressCell,
   SinkGlyph,
@@ -56,10 +58,6 @@ const SunkChip = () => (
   </span>
 );
 
-/** Same shape core/linear.ts accepts — a Linear issue URL, slug optional. */
-const LINEAR_ISSUE_URL_RE = /^https?:\/\/linear\.app\/[^/]+\/issue\/[A-Za-z][A-Za-z0-9]*-\d+(?:[/?].*)?$/i;
-const linearIdentifier = (url: string) => url.match(/\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)/)?.[1] ?? null;
-
 function LinkPicker({ obj, onDone }: { obj: ObjectDetail; onDone: () => void }) {
   const [q, setQ] = useState("");
   const results = useSearch(q);
@@ -68,7 +66,7 @@ function LinkPicker({ obj, onDone }: { obj: ObjectDetail; onDone: () => void }) 
   // issue may not exist as an object here yet, which is the whole point.
   const track = useTrackLinearIssue();
   const trimmed = q.trim();
-  const issueId = obj.type === "item" && LINEAR_ISSUE_URL_RE.test(trimmed) ? linearIdentifier(trimmed) : null;
+  const issueId = obj.type === "item" ? (parseLinear(trimmed)?.id ?? null) : null;
   const existing = new Set(obj.connections.map((c) => `${c.type}:${c.id}`).concat(`${obj.type}:${obj.id}`));
   return (
     <div className="rounded-[10px] border p-2 mb-3" style={{ borderColor: "var(--amber)", background: "var(--ground)" }}>
@@ -411,6 +409,7 @@ function ItemProperties({ d }: { d: ObjectDetail }) {
     link: (meta.link as string) ?? null,
     version: meta.version as number,
     sunkAt: null,
+    trackedIssues: (meta.tracked_issues as Item["trackedIssues"]) ?? [],
   };
 
   const ctx: Ctx = {
@@ -451,6 +450,11 @@ function ItemProperties({ d }: { d: ObjectDetail }) {
       <PropChip label="Link">
         <div className="max-w-[220px]">
           <LinkCell item={item} ctx={ctx} />
+        </div>
+      </PropChip>
+      <PropChip label="Issues">
+        <div className="max-w-[260px]">
+          <IssuesCell item={item} />
         </div>
       </PropChip>
     </div>
@@ -500,7 +504,12 @@ export function ObjectView({
       <button onClick={() => onNavigate(c.type, c.id)} className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer bg-transparent border-0">
         <TypeBadge type={c.type} />
         {c.sunk && <SunkChip />}
-        <span className="flex-1 min-w-0 text-[0.7813rem] truncate" style={{ color: "var(--text-2)" }}>{c.title}</span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-[0.7813rem] truncate" style={{ color: "var(--text-2)" }}>{c.title}</span>
+          {c.reason && (
+            <span className="block text-[0.6875rem] leading-snug mt-0.5" style={{ color: "var(--text-3)" }}>{stripLabel(c.reason)}</span>
+          )}
+        </span>
       </button>
       <button
         title="Disconnect"

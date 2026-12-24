@@ -7,6 +7,10 @@ import { enqueueItemContext } from "./jobs.js";
 
 export type EntityType = "board" | "item" | "idea" | "session" | "content";
 
+/** Links the Librarian's model made on its own (its reason is in `note`). Kept as their own type so
+ *  they can be told apart from declared facts (and undone in bulk). */
+export const AUTO_LINK_TYPE = "auto_related";
+
 // Link types that never carry item-material worth re-synthesizing: the
 // touches trail (idea capture) and content↔item attachments.
 const CONTEXT_EXEMPT_LINK_TYPES = new Set(["touches", "attachment"]);

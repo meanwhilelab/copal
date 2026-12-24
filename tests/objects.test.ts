@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "../src/db/client.js";
-import { apiClients, boards, ideas, items, workspaces } from "../src/db/schema.js";
+import { apiClients, boards, contents, ideas, items, links, workspaces } from "../src/db/schema.js";
 import { generateToken, hashToken, type AuthedClient } from "../src/core/auth.js";
 import { getObject } from "../src/core/objects.js";
 import { buildApp } from "../src/rest/server.js";
@@ -88,5 +88,42 @@ describe("object API (explore-from-anything)", () => {
       body: JSON.stringify({ from_type: "item", from_id: itemId, to_type: "item", to_id: itemId }),
     });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("getObject: tracked Linear issues", () => {
+  it("carries the item's tracked issues in meta, so the drawer can render them", async () => {
+    const ws = await db.query.workspaces.findFirst({ where: eq(workspaces.slug, "personal") });
+    const [issue] = await db
+      .insert(contents)
+      .values({
+        workspaceId: ws!.id,
+        title: "ENG-2061 — [Epic] Checkout revamp",
+        sourceType: "linear",
+        sourceUrl: "https://linear.app/acme/issue/ENG-2061",
+        createdByClientId: writer.id,
+      })
+      .returning();
+    await db.insert(links).values({
+      fromType: "item",
+      fromId: itemId,
+      toType: "content",
+      toId: issue!.id,
+      linkType: "tracks",
+      createdByClientId: writer.id,
+    });
+
+    const obj = await getObject(db, "item", itemId);
+    expect((obj.meta as { tracked_issues: { identifier: string; url: string }[] }).tracked_issues).toEqual([
+      {
+        contentId: issue!.id,
+        identifier: "ENG-2061",
+        title: "ENG-2061 — [Epic] Checkout revamp",
+        url: "https://linear.app/acme/issue/ENG-2061",
+      },
+    ]);
+
+    await db.execute(sql`DELETE FROM links WHERE to_id = ${issue!.id}::uuid`);
+    await db.execute(sql`DELETE FROM contents WHERE id = ${issue!.id}::uuid`);
   });
 });

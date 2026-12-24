@@ -236,6 +236,62 @@ describe("board + items", () => {
     expect(item?.linkCounts).toEqual({ idea: 1, session: 1 });
   });
 
+  it("board items carry their tracked Linear issues", async () => {
+    const [item] = await db
+      .insert(items)
+      .values({ boardId, name: `cnt-tracked-${suffix}`, status: "open" })
+      .returning();
+    const [issue] = await db
+      .insert(contents)
+      .values({
+        workspaceId: wsId,
+        title: "ENG-2061 — [Epic] Checkout revamp",
+        sourceType: "linear",
+        sourceUrl: "https://linear.app/acme/issue/ENG-2061",
+        createdByClientId: writer.id,
+      })
+      .returning();
+    const [plain] = await db
+      .insert(contents)
+      .values({ workspaceId: wsId, title: `cnt-plain-${suffix}`, sourceType: "note", createdByClientId: writer.id })
+      .returning();
+    await db.insert(links).values([
+      { fromType: "item", fromId: item!.id, toType: "content", toId: issue!.id, linkType: "tracks", createdByClientId: writer.id },
+      { fromType: "item", fromId: item!.id, toType: "content", toId: plain!.id, linkType: "connected", createdByClientId: writer.id },
+    ]);
+
+    const board = (await (await fetch(`${baseUrl}/api/v1/board/${boardId}`, { headers: H })).json()) as {
+      items_by_status: Record<string, { id: string; trackedIssues?: { contentId: string; identifier: string; title: string; url: string }[] }[]>;
+    };
+    const row = Object.values(board.items_by_status)
+      .flat()
+      .find((i) => i.id === item!.id);
+
+    // Only the 'tracks' edge to a linear content row — the plain connection is not an issue.
+    expect(row?.trackedIssues).toEqual([
+      {
+        contentId: issue!.id,
+        identifier: "ENG-2061",
+        title: "ENG-2061 — [Epic] Checkout revamp",
+        url: "https://linear.app/acme/issue/ENG-2061",
+      },
+    ]);
+  });
+
+  it("board items with no tracked issues carry an empty list", async () => {
+    const [item] = await db
+      .insert(items)
+      .values({ boardId, name: `cnt-untracked-${suffix}`, status: "open" })
+      .returning();
+    const board = (await (await fetch(`${baseUrl}/api/v1/board/${boardId}`, { headers: H })).json()) as {
+      items_by_status: Record<string, { id: string; trackedIssues?: unknown[] }[]>;
+    };
+    const row = Object.values(board.items_by_status)
+      .flat()
+      .find((i) => i.id === item!.id);
+    expect(row?.trackedIssues).toEqual([]);
+  });
+
   it("403 for read-only token on writes", async () => {
     const res = await fetch(`${baseUrl}/api/v1/items`, {
       method: "POST",

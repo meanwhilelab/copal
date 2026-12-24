@@ -41,7 +41,7 @@ beforeAll(async () => {
         { key: "da_fare", label: "Da fare", terminal: false },
         { key: "fatto", label: "Fatto", terminal: true },
       ],
-      laneSet: [{ key: "dispatcher", label: "Dispatcher" }],
+      laneSet: [{ key: "support", label: "Support" }],
     })
     .returning();
   boardId = b!.id;

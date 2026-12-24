@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "../src/db/client.js";
-import { apiClients, embeddings, ideas, links, workspaces } from "../src/db/schema.js";
+import { apiClients, boards, contents, embeddings, ideas, items, links, workspaces } from "../src/db/schema.js";
 import type { AuthedClient } from "../src/core/auth.js";
 import { generateToken, hashToken } from "../src/core/auth.js";
 import { getContext } from "../src/core/context.js";
@@ -56,6 +56,9 @@ beforeAll(async () => {
 afterAll(async () => {
   await db.execute(sql`DELETE FROM embeddings WHERE entity_id IN (SELECT id FROM ideas WHERE created_by_client_id=${writer.id}::uuid)`);
   await db.execute(sql`DELETE FROM links WHERE created_by_client_id=${writer.id}::uuid`);
+  await db.execute(sql`DELETE FROM embeddings WHERE entity_id IN (SELECT id FROM contents WHERE created_by_client_id=${writer.id}::uuid UNION SELECT id FROM items WHERE created_by_client_id=${writer.id}::uuid)`);
+  await db.execute(sql`DELETE FROM contents WHERE created_by_client_id=${writer.id}::uuid`);
+  await db.execute(sql`DELETE FROM items WHERE created_by_client_id=${writer.id}::uuid`);
   await db.execute(sql`DELETE FROM ideas WHERE created_by_client_id=${writer.id}::uuid`);
   await db.execute(sql`DELETE FROM sessions WHERE client_id=${writer.id}::uuid`);
   await db.delete(apiClients).where(eq(apiClients.id, writer.id));
@@ -112,5 +115,73 @@ describe("semantic resonance", () => {
 
     const hybrid = await search(db, q, { types: ["idea"], mode: "hybrid", queryVector: unit(500) });
     expect(hybrid.results.some((r) => (r as { title: string }).title.includes(`sem only ${suffix}`))).toBe(true);
+  });
+
+  const embed = (entityType: string, entityId: string, vector: number[]) =>
+    db.insert(embeddings).values({ entityType, entityId, model: "fake", dim: 1536, sourceHash: randomUUID(), embedding: vector });
+  const mkLinear = async (title: string, body: string, vector: number[]) => {
+    const [c] = await db
+      .insert(contents)
+      .values({
+        workspaceId: wsId, title, body, sourceType: "linear",
+        sourceUrl: `https://linear.app/t/issue/${randomUUID()}`, createdByClientId: writer.id,
+      })
+      .returning();
+    await embed("content", c!.id, vector);
+    return c!.id;
+  };
+  type Hit = { id: string; type: string; snippet: string };
+
+  it("semantic and hybrid search honour the type filter", async () => {
+    await mkLinear(`typed content ${suffix}`, "body", unit(600));
+    const idea = await mkIdea(`typed idea ${suffix}`, "body", near(600));
+    for (const mode of ["semantic", "hybrid"] as const) {
+      const r = await search(db, `nomatch-${suffix}`, { types: ["idea"], mode, queryVector: unit(600) });
+      const hits = r.results as unknown as Hit[];
+      expect(hits.map((h) => h.id)).toContain(idea);
+      expect(new Set(hits.map((h) => h.type))).toEqual(new Set(["idea"]));
+    }
+  });
+
+  it("a tracked issue with no catalogue summary shows its body as the snippet", async () => {
+    const id = await mkLinear(`snippet issue ${suffix}`, "Retry loop drops the last page", unit(610));
+    const r = await search(db, "q", { mode: "semantic", queryVector: unit(610), limit: 5 });
+    const hit = (r.results as unknown as Hit[]).find((h) => h.id === id)!;
+    expect(hit.snippet).toContain("Retry loop drops the last page");
+  });
+
+  it("hybrid ranks a hit found by both methods above one found only by meaning", async () => {
+    const word = `zqx${suffix}`;
+    const both = await mkIdea(`both ${suffix}`, `mentions ${word} once`, near(620, 0.3));
+    const meaningOnly = await mkIdea(`meaning ${suffix}`, "never says the word", unit(620));
+    const r = await search(db, word, { types: ["idea"], mode: "hybrid", queryVector: unit(620) });
+    const ids = (r.results as unknown as Hit[]).map((h) => h.id);
+    expect(ids).toContain(meaningOnly);
+    expect(ids[0]).toBe(both);
+  });
+
+  it("a workspace filter excludes another workspace's items from semantic hits", async () => {
+    const board = (await db.query.boards.findFirst({ where: eq(boards.workspaceId, wsId) }))!;
+    const [item] = await db
+      .insert(items)
+      .values({ boardId: board.id, name: `ws item ${suffix}`, status: "todo", createdByClientId: writer.id })
+      .returning();
+    await embed("item", item!.id, unit(630));
+    const ids = async (workspaceId: string) =>
+      (
+        (await search(db, "q", { types: ["item"], mode: "semantic", queryVector: unit(630), workspaceId }))
+          .results as unknown as Hit[]
+      ).map((h) => h.id);
+    expect(await ids(wsId)).toContain(item!.id);
+    expect(await ids(randomUUID())).not.toContain(item!.id);
+  });
+
+  it("an automatically linked neighbour still surfaces as resonance", async () => {
+    const a = await mkIdea(`autores a ${suffix}`, "x", unit(640));
+    const b = await mkIdea(`autores b ${suffix}`, "y", near(640));
+    await db.insert(links).values({
+      fromType: "idea", fromId: a, toType: "idea", toId: b, linkType: "auto_related", createdByClientId: writer.id,
+    });
+    expect((await semanticNeighbors(db, "idea", a, { limit: 5 })).map((n) => n.entity_id)).toContain(b);
   });
 });

@@ -320,16 +320,16 @@ describe("item_context", () => {
       await attachLinearIssue(
         db,
         writer,
-        { itemId: item!.id, url: "https://linear.app/meanwhile/issue/NAT-100" },
+        { itemId: item!.id, url: "https://linear.app/acme/issue/ENG-100" },
         "test-linear-key",
-        gqlFor("NAT-100", "Ship the payments migration", "NAT-101"),
+        gqlFor("ENG-100", "Ship the payments migration", "ENG-101"),
       );
       await attachLinearIssue(
         db,
         writer,
-        { itemId: item!.id, url: "https://linear.app/meanwhile/issue/NAT-200" },
+        { itemId: item!.id, url: "https://linear.app/acme/issue/ENG-200" },
         "test-linear-key",
-        gqlFor("NAT-200", "Backfill the ledger snapshots"),
+        gqlFor("ENG-200", "Backfill the ledger snapshots"),
       );
 
       let seen = "";
@@ -340,10 +340,10 @@ describe("item_context", () => {
       // No key on the tick: the cached snapshots alone must carry the compile.
       await housekeeperTick(db, provider, null, null);
 
-      expect(seen).toContain("NAT-100 — Ship the payments migration");
-      expect(seen).toContain("NAT-100 body.");
-      expect(seen).toContain("NAT-101");
-      expect(seen).toContain("NAT-200 — Backfill the ledger snapshots");
+      expect(seen).toContain("ENG-100 — Ship the payments migration");
+      expect(seen).toContain("ENG-100 body.");
+      expect(seen).toContain("ENG-101");
+      expect(seen).toContain("ENG-200 — Backfill the ledger snapshots");
 
       const fresh = await db.query.items.findFirst({ where: eq(items.id, item!.id) });
       expect(fresh!.context).toBe("Synthesis over both tracked issues.");
@@ -357,7 +357,7 @@ describe("item_context", () => {
           name: `hk-item-link-only-${suffix}`,
           status: "todo",
           description: "Framing.",
-          link: "https://linear.app/meanwhile/issue/NAT-300/gone",
+          link: "https://linear.app/acme/issue/ENG-300/gone",
         })
         .returning();
       await db.execute(sql`INSERT INTO jobs (kind, subject_id, payload) VALUES

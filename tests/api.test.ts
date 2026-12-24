@@ -204,8 +204,8 @@ describe("POST /api/v1/items/:id/linear", () => {
   afterAll(async () => {
     await db.execute(sql`DELETE FROM links WHERE from_id IN (SELECT id FROM items WHERE board_id=${linearBoardId}::uuid)`);
     await db.execute(sql`DELETE FROM jobs WHERE subject_id IN (SELECT id FROM items WHERE board_id=${linearBoardId}::uuid)`);
-    await db.execute(sql`DELETE FROM jobs WHERE subject_id IN (SELECT id FROM contents WHERE source_type='linear' AND source_url LIKE 'https://linear.app/acme/issue/NAT-5%')`);
-    await db.execute(sql`DELETE FROM contents WHERE source_type='linear' AND source_url LIKE 'https://linear.app/acme/issue/NAT-5%'`);
+    await db.execute(sql`DELETE FROM jobs WHERE subject_id IN (SELECT id FROM contents WHERE source_type='linear' AND source_url LIKE 'https://linear.app/acme/issue/ENG-5%')`);
+    await db.execute(sql`DELETE FROM contents WHERE source_type='linear' AND source_url LIKE 'https://linear.app/acme/issue/ENG-5%'`);
     await db.execute(sql`DELETE FROM items WHERE board_id=${linearBoardId}::uuid`);
     await db.execute(sql`DELETE FROM boards WHERE id=${linearBoardId}::uuid`);
   });
@@ -216,13 +216,13 @@ describe("POST /api/v1/items/:id/linear", () => {
       method: "POST",
       url: `/api/v1/items/${item.id}/linear`,
       headers: { authorization: `Bearer ${validToken}` },
-      payload: { url: "https://linear.app/acme/issue/NAT-500/some-slug" },
+      payload: { url: "https://linear.app/acme/issue/ENG-500/some-slug" },
     });
 
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.content.sourceType).toBe("linear");
-    expect(body.content.sourceUrl).toBe("https://linear.app/acme/issue/NAT-500");
+    expect(body.content.sourceUrl).toBe("https://linear.app/acme/issue/ENG-500");
     expect(body.link.linkType).toBe("tracks");
   });
 

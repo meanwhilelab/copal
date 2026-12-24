@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { db, pool } from "../src/db/client.js";
-import { apiClients, embeddings, ideas, jobs, links, proposals, sessions, workspaces } from "../src/db/schema.js";
+import { apiClients, embeddings, ideas, items, jobs, links, proposals, sessions, workspaces } from "../src/db/schema.js";
 import type { AuthedClient } from "../src/core/auth.js";
 import { generateToken, hashToken } from "../src/core/auth.js";
 import type { LlmProvider } from "../src/core/llm.js";
@@ -60,7 +60,7 @@ afterAll(async () => {
   await db.execute(sql`DELETE FROM proposals`);
   await db.execute(sql`DELETE FROM embeddings WHERE entity_id IN (SELECT id FROM ideas WHERE created_by_client_id=${writer.id}::uuid)`);
   await db.execute(sql`DELETE FROM jobs`);
-  await db.execute(sql`DELETE FROM links WHERE created_by_client_id=${writer.id}::uuid`);
+  await db.execute(sql`DELETE FROM links WHERE created_by_client_id=${writer.id}::uuid OR link_type='auto_related'`);
   await db.execute(sql`DELETE FROM ideas WHERE created_by_client_id=${writer.id}::uuid`);
   await db.execute(sql`DELETE FROM sessions WHERE client_id=${writer.id}::uuid`);
   await db.execute(sql`DELETE FROM llm_usage`);
@@ -69,9 +69,17 @@ afterAll(async () => {
 });
 
 describe("Librarian sweep + proposals", () => {
-  it("sweep enqueues a job; the worker judges the pair into a proposal; dedupes on re-sweep", async () => {
+  const linksBetween = async (a: string, b: string) =>
+    (
+      await db.execute(sql`SELECT link_type FROM links
+        WHERE from_id IN (${a}::uuid, ${b}::uuid) AND to_id IN (${a}::uuid, ${b}::uuid)`)
+    ).rows.map((r) => r.link_type);
+  const statusOf = async (a: string) =>
+    (await db.execute(sql`SELECT status FROM proposals WHERE from_id=${a}::uuid OR to_id=${a}::uuid`)).rows[0]?.status;
+
+  it("sweep enqueues a job; the worker connects the pair; dedupes on re-sweep", async () => {
     const a = await mkIdea(`lib a ${suffix}`, unit(30));
-    const b = await mkIdea(`lib b ${suffix}`, unit(30, 0.02)); // very close → resonance pair
+    const b = await mkIdea(`lib b ${suffix}`, unit(30, 0.5)); // cosine ≈ 0.71: worth asking about
 
     const enq = await librarianSweep(db);
     expect(enq).toBeGreaterThanOrEqual(1);
@@ -79,11 +87,8 @@ describe("Librarian sweep + proposals", () => {
     // worker processes the librarian job with the fake link verdict
     await housekeeperTick(db, linkVerdict, null);
     const pending = await listProposals(db);
-    const mine = pending.find(
-      (p) => [p.from_id, p.to_id].includes(a) && [p.from_id, p.to_id].includes(b),
-    );
-    expect(mine).toBeTruthy();
-    expect(mine!.kind).toBe("link");
+    expect(pending.some((p) => [p.from_id, p.to_id].includes(a))).toBe(false); // decided, not queued
+    expect(await linksBetween(a, b)).toEqual(["auto_related"]);
 
     // re-sweep must not re-enqueue (already proposed)
     await db.execute(sql`DELETE FROM jobs`);
@@ -125,7 +130,7 @@ describe("Librarian sweep + proposals", () => {
     expect(keepRow!.sunkAt).toBeNull(); // survivor stays
   });
 
-  it("a 'merge' verdict on sessions is downgraded to a link (history is never deduped)", async () => {
+  it("a 'merge' verdict on sessions neither merges nor links them (history is never deduped)", async () => {
     const [a] = await db
       .insert(sessions)
       .values({ clientId: writer.id, clientSessionId: `lib-s1-${suffix}`, type: "chat", summary: "wine logistics recap" })
@@ -141,15 +146,15 @@ describe("Librarian sweep + proposals", () => {
     await db.insert(jobs).values({
       kind: "librarian",
       subjectId: randomUUID(),
-      payload: { a_type: "session", a_id: a!.id, b_type: "session", b_id: b!.id, sim: 0.9 },
+      payload: { a_type: "session", a_id: a!.id, b_type: "session", b_id: b!.id, sim: 0.7 },
     });
 
     await housekeeperTick(db, mergeVerdict, null); // LLM says "merge"
     const prop = (await listProposals(db)).find(
       (p) => [p.from_id, p.to_id].includes(a!.id) && [p.from_id, p.to_id].includes(b!.id),
     );
-    expect(prop).toBeTruthy();
-    expect(prop!.kind).toBe("link"); // coerced — sessions are records, not duplicates
+    expect(prop).toBeFalsy();
+    expect(await linksBetween(a!.id, b!.id)).toEqual([]);
   });
 
   it("dismiss removes a proposal from the pending list", async () => {
@@ -159,5 +164,176 @@ describe("Librarian sweep + proposals", () => {
     const prop = (await listProposals(db)).find((p) => p.from_id === a)!;
     await dismissProposal(db, String(prop.id));
     expect((await listProposals(db)).find((p) => p.id === prop.id)).toBeFalsy();
+  });
+
+  // Two near-identical ideas the judge has already turned down.
+  const rejectedPair = async (slot: number) => {
+    await db.execute(sql`DELETE FROM jobs`);
+    await db.execute(sql`DELETE FROM proposals`);
+    const a = await mkIdea(`rej a ${slot} ${suffix}`, unit(slot));
+    const b = await mkIdea(`rej b ${slot} ${suffix}`, unit(slot, 0.02));
+    await librarianSweep(db);
+    while ((await housekeeperTick(db, verdictProvider({ kind: "none" }), null)) > 0);
+    return { a, b };
+  };
+  const pendingJobsFor = async (a: string, b: string) =>
+    (
+      await db.execute(sql`SELECT 1 FROM jobs WHERE kind='librarian' AND status='pending'
+        AND payload->>'a_id' IN (${a}, ${b}) AND payload->>'b_id' IN (${a}, ${b})`)
+    ).rows.length;
+
+  it("a pair judged unrelated is not judged again", async () => {
+    const { a, b } = await rejectedPair(200);
+    await librarianSweep(db);
+    expect(await pendingJobsFor(a, b)).toBe(0);
+  });
+
+  it("a rejected pair is judged again once one side's text is re-embedded", async () => {
+    const { a, b } = await rejectedPair(210);
+    await db.execute(sql`UPDATE embeddings SET updated_at = now() + interval '1 second' WHERE entity_id=${a}::uuid`);
+    await librarianSweep(db);
+    expect(await pendingJobsFor(a, b)).toBe(1);
+  });
+
+  const judge = async (a: string, b: string, verdict: object, sim = 0.6) => {
+    await db.execute(sql`DELETE FROM jobs`);
+    await db.insert(jobs).values({
+      kind: "librarian", subjectId: randomUUID(),
+      payload: { a_type: "idea", a_id: a, b_type: "idea", b_id: b, sim },
+    });
+    await housekeeperTick(db, verdictProvider(verdict), null);
+  };
+  const yes = { kind: "link", rationale: "same bug" };
+
+  it("the model's yes connects the pair, whatever the similarity, and keeps its reason", async () => {
+    const a = await mkIdea(`yes a ${suffix}`, unit(300));
+    const b = await mkIdea(`yes b ${suffix}`, unit(305));
+    await judge(a, b, yes, 0.51);
+    expect(await linksBetween(a, b)).toEqual(["auto_related"]);
+    const note = (await db.execute(sql`SELECT note FROM links WHERE from_id=${a}::uuid AND to_id=${b}::uuid`)).rows[0]!.note;
+    expect(note).toBe("same bug");
+    expect((await listProposals(db)).some((p) => p.from_id === a)).toBe(false); // nothing to review
+  });
+
+  it("the model's no removes an earlier automatic link but never a declared one", async () => {
+    const a = await mkIdea(`no a ${suffix}`, unit(310));
+    const b = await mkIdea(`no b ${suffix}`, unit(315));
+    await judge(a, b, yes);
+    await judge(a, b, { kind: "none" });
+    expect(await linksBetween(a, b)).toEqual([]);
+    expect(await statusOf(a)).toBe("rejected");
+
+    const c = await mkIdea(`decl a ${suffix}`, unit(320));
+    const d = await mkIdea(`decl b ${suffix}`, unit(325));
+    await db.insert(links).values({ fromType: "idea", fromId: c, toType: "idea", toId: d, linkType: "builds_on", createdByClientId: writer.id });
+    await judge(c, d, { kind: "none" });
+    expect(await linksBetween(c, d)).toEqual(["builds_on"]);
+  });
+
+  it("a yes never doubles a declared link, and never overrides a dismissal", async () => {
+    const a = await mkIdea(`dbl a ${suffix}`, unit(370));
+    const b = await mkIdea(`dbl b ${suffix}`, unit(375));
+    await db.insert(links).values({ fromType: "idea", fromId: b, toType: "idea", toId: a, linkType: "builds_on", createdByClientId: writer.id });
+    await judge(a, b, yes);
+    expect(await linksBetween(a, b)).toEqual(["builds_on"]);
+
+    const c = await mkIdea(`dis2 a ${suffix}`, unit(390));
+    const d = await mkIdea(`dis2 b ${suffix}`, unit(395));
+    await createProposal(db, { kind: "link", fromType: "idea", fromId: c, toType: "idea", toId: d, score: 0.9 });
+    await dismissProposal(db, String((await listProposals(db)).find((p) => p.from_id === c)!.id));
+    await judge(c, d, yes);
+    expect(await linksBetween(c, d)).toEqual([]);
+  });
+
+  it("the model sees each entry's title and date, which a tracked issue's body lacks", async () => {
+    const issue = async (n: number) =>
+      (
+        await db.execute(sql`INSERT INTO contents (workspace_id, title, source_type, source_url, body, created_by_client_id, created_at)
+          VALUES (${wsId}::uuid, ${`ENG-${n} — Export job ${suffix}`}, 'linear', ${`https://linear.app/t/issue/${suffix}-${n}`}, 'body only', ${writer.id}::uuid, '2026-08-21')
+          RETURNING id`)
+      ).rows[0]!.id as string;
+    const [a, b] = [await issue(1), await issue(2)];
+    await db.execute(sql`DELETE FROM jobs`);
+    await db.insert(jobs).values({
+      kind: "librarian", subjectId: randomUUID(), payload: { a_type: "content", a_id: a, b_type: "content", b_id: b, sim: 0.7 },
+    });
+    let prompt = "";
+    const spy: LlmProvider = {
+      model: "gemini-3.1-flash-lite",
+      complete: async (i) => ((prompt = i.user), { text: '{"kind":"none"}', inputTokens: 1, outputTokens: 1, model: "gemini-3.1-flash-lite" }),
+    };
+    await housekeeperTick(db, spy, null);
+    await db.execute(sql`DELETE FROM contents WHERE created_by_client_id=${writer.id}::uuid`);
+    expect(prompt).toContain(`ENG-1 — Export job ${suffix}`);
+    expect(prompt).toContain("2026-08-21");
+  });
+
+  it("a merge verdict still waits for a person", async () => {
+    const a = await mkIdea(`mrg a ${suffix}`, unit(350));
+    const b = await mkIdea(`mrg b ${suffix}`, unit(355));
+    await judge(a, b, { kind: "merge", rationale: "same note twice" }, 0.99);
+    expect(await linksBetween(a, b)).toEqual([]);
+    expect(await statusOf(a)).toBe("pending");
+  });
+
+  it("the sweep takes each entry's five nearest, so a cluster can't use up the night", async () => {
+    await db.execute(sql`DELETE FROM jobs`);
+    await db.execute(sql`DELETE FROM embeddings`);
+    const hub = await mkIdea(`hub ${suffix}`, unit(400));
+    const spread = (k: number) => {
+      const v = unit(400).map((x) => x * 0.8);
+      v[401 + k] = 0.6; // 0.8 to the hub, 0.64 to each other
+      return v;
+    };
+    // Each spoke also has five closer neighbours of its own, so only the hub's own top five count.
+    for (let k = 0; k < 7; k++) {
+      await mkIdea(`spoke ${k} ${suffix}`, spread(k));
+      for (let j = 0; j < 5; j++) await mkIdea(`twin ${k}.${j} ${suffix}`, spread(k).map((x, i) => (i === 420 + k * 5 + j ? 0.05 : x)));
+    }
+    await librarianSweep(db, 10_000);
+    const hubPairs = (await db.execute(sql`SELECT 1 FROM jobs WHERE kind='librarian' AND (payload->>'a_id'=${hub} OR payload->>'b_id'=${hub})`)).rows;
+    expect(hubPairs.length).toBe(5);
+  });
+
+  it("the sweep judges the newest entries first", async () => {
+    await db.execute(sql`DELETE FROM jobs`);
+    await db.execute(sql`DELETE FROM embeddings`);
+    const oldA = await mkIdea(`old a ${suffix}`, unit(500));
+    const oldB = await mkIdea(`old b ${suffix}`, unit(500));
+    await db.execute(sql`UPDATE embeddings SET created_at = now() - interval '30 days'`);
+    const newA = await mkIdea(`new a ${suffix}`, unit(510));
+    const newB = await mkIdea(`new b ${suffix}`, unit(510, 0.4)); // less alike than the old pair
+    await librarianSweep(db, 1);
+    expect(await pendingJobsFor(newA, newB)).toBe(1);
+    expect(await pendingJobsFor(oldA, oldB)).toBe(0);
+  });
+
+  it("an item's context reads only its five strongest automatic links, and recompiles when they change", async () => {
+    await db.execute(sql`DELETE FROM jobs`);
+    const board = (await db.query.boards.findFirst())!;
+    const [item] = await db
+      .insert(items)
+      .values({ boardId: board.id, name: `ctx item ${suffix}`, status: "todo", createdByClientId: writer.id })
+      .returning();
+    for (let k = 0; k < 7; k++) {
+      const idea = await mkIdea(`neighbour-${k}-${suffix}`, unit(520 + k * 3));
+      await db.insert(jobs).values({
+        kind: "librarian", subjectId: randomUUID(),
+        payload: { a_type: "idea", a_id: idea, b_type: "item", b_id: item!.id, sim: 0.6 + k / 100 },
+      });
+    }
+    let prompt = "";
+    const spy: LlmProvider = {
+      model: "gemini-3.1-flash-lite",
+      complete: async (input) => {
+        if (input.user.startsWith("ITEM:")) prompt = input.user;
+        return { text: input.user.startsWith("ITEM:") ? "a synthesis" : JSON.stringify(yes), inputTokens: 1, outputTokens: 1, model: "gemini-3.1-flash-lite" };
+      },
+    };
+    while ((await housekeeperTick(db, spy, null)) > 0);
+    const seen = [0, 1, 2, 3, 4, 5, 6].filter((k) => prompt.includes(`neighbour-${k}-${suffix}`));
+    expect(seen).toEqual([2, 3, 4, 5, 6]);
+    await db.execute(sql`DELETE FROM links WHERE from_id=${item!.id}::uuid OR to_id=${item!.id}::uuid`);
+    await db.delete(items).where(eq(items.id, item!.id));
   });
 });

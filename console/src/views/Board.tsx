@@ -19,7 +19,16 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { toast } from "sonner";
-import { useBoard, useCreateItem, useSink, useUnsink, useUpdateBoard, useUpdateItem } from "../api/hooks.js";
+import {
+  useBoard,
+  useCreateItem,
+  useSink,
+  useTrackLinearIssue,
+  useUnlink,
+  useUnsink,
+  useUpdateBoard,
+  useUpdateItem,
+} from "../api/hooks.js";
 import { AttachmentsButton } from "../components/AttachmentsButton.js";
 import { BoardSettings } from "../components/BoardSettings.js";
 import { ApiError } from "../api/client.js";
@@ -46,7 +55,8 @@ const dueSoon = (iso: string | null) => {
 const priColor = (p: string | null) =>
   p === "alta" ? "var(--pri-alta)" : p === "bassa" ? "var(--pri-bassa)" : "var(--pri-media)";
 
-const GRID = "minmax(200px,1.4fr) 140px 104px 88px 120px minmax(140px,1fr) minmax(180px,1.6fr) 96px";
+const GRID =
+  "minmax(200px,1.4fr) 140px 104px 88px 120px minmax(140px,1fr) minmax(130px,0.9fr) minmax(180px,1.6fr) 96px";
 
 export type Ctx = {
   laneMap: Map<string, SetEntry>;
@@ -392,7 +402,7 @@ export function ProgressCell({ item, ctx }: { item: Item; ctx: Ctx }) {
 // URL's structure. The "right way" (live title/status/state via the Linear API)
 // is tracked in the plan — see the Linear-integration note.
 const LINEAR_RE = /https?:\/\/linear\.app\/[^/\s]+\/issue\/([A-Za-z0-9]+-\d+)(?:\/([^\s]+))?/;
-function parseLinear(note: string | null | undefined) {
+export function parseLinear(note: string | null | undefined) {
   const m = note?.match(LINEAR_RE);
   if (!m) return null;
   const title = m[2]
@@ -425,6 +435,130 @@ function hostname(u: string) {
   } catch {
     return u;
   }
+}
+
+// The Linear issues an item tracks — any number of them, each a content object
+// joined by a 'tracks' edge. Distinct from the Link field above, which stays a
+// single URL: this is the issue set the Librarian reads on every compile.
+export function IssuesCell({ item }: { item: Item }) {
+  const issues = item.trackedIssues ?? [];
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const track = useTrackLinearIssue();
+  const unlink = useUnlink();
+  const identifier = parseLinear(draft.trim())?.id ?? null;
+
+  const add = () => {
+    if (!identifier) return;
+    track.mutate(
+      { itemId: item.id, url: draft.trim() },
+      {
+        onSuccess: () => {
+          toast(`Tracking ${identifier}.`);
+          setDraft("");
+          setOpen(false);
+        },
+        onError: (e) => toast.error(e.message),
+      },
+    );
+  };
+
+  return (
+    <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (o) setDraft(""); }}>
+      <div className="group/issues flex items-center gap-1 pr-2 min-w-0 w-full">
+        <div className="flex items-center gap-1 min-w-0 overflow-hidden">
+          {issues.map((iss) => (
+            <a
+              key={iss.contentId}
+              href={iss.url}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              title={iss.title}
+              className="flex-none inline-flex items-center gap-1 text-[0.75rem] px-1.5 py-[3px] rounded-md border no-underline"
+              style={{ borderColor: "var(--line)", background: "var(--surface-2)" }}
+            >
+              <LinearGlyph />
+              <span className="mono" style={{ color: "var(--text)" }}>{iss.identifier}</span>
+            </a>
+          ))}
+        </div>
+        <Popover.Trigger asChild>
+          {issues.length > 0 ? (
+            <button
+              title="Track another Linear issue"
+              className="flex-none w-6 h-6 grid place-items-center rounded-md border-0 bg-transparent cursor-pointer opacity-0 group-hover/issues:opacity-100 transition-opacity"
+              style={{ color: "var(--text-3)" }}
+            >
+              ＋
+            </button>
+          ) : (
+            <button
+              className="text-[0.75rem] px-1.5 py-[3px] rounded-md cursor-pointer border border-transparent hover:border-(--line) bg-transparent"
+              style={{ color: "var(--text-3)" }}
+            >
+              + issue
+            </button>
+          )}
+        </Popover.Trigger>
+      </div>
+      <Popover.Portal>
+        <Popover.Content sideOffset={6} className={`${POP} p-2.5 w-[340px] flex flex-col gap-2`} style={POP_STYLE}>
+          <input
+            autoFocus
+            value={draft}
+            placeholder="Paste a Linear issue URL…"
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") add();
+              if (e.key === "Escape") setOpen(false);
+            }}
+            className="text-[0.7813rem] rounded-md border px-2 py-1.5 outline-none"
+            style={{ background: "var(--ground)", borderColor: "var(--line)", color: "var(--text)" }}
+          />
+          {issues.length > 0 && (
+            <div className="flex flex-col gap-1 max-h-[180px] overflow-auto">
+              {issues.map((iss) => (
+                <div key={iss.contentId} className="flex items-center gap-1.5 min-w-0">
+                  <span className="mono flex-none text-[0.7188rem]" style={{ color: "var(--text-2)" }}>{iss.identifier}</span>
+                  <span className="flex-1 min-w-0 truncate text-[0.7188rem]" style={{ color: "var(--text-3)" }}>
+                    {iss.title.replace(new RegExp(`^${iss.identifier}\\s*—\\s*`), "")}
+                  </span>
+                  <button
+                    title="Stop tracking this issue"
+                    onClick={() =>
+                      unlink.mutate(
+                        { a_type: "item", a_id: item.id, b_type: "content", b_id: iss.contentId },
+                        { onError: (e) => toast.error(e.message) },
+                      )
+                    }
+                    className="flex-none w-5 h-5 grid place-items-center rounded border-0 bg-transparent cursor-pointer opacity-50 hover:opacity-100"
+                    style={{ color: "var(--pri-alta)" }}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="flex items-center">
+            <span className="text-[0.6563rem]" style={{ color: "var(--text-3)" }}>
+              Read live on every context compile.
+            </span>
+            <div className="flex-1" />
+            <button
+              onClick={add}
+              disabled={!identifier || track.isPending}
+              className="text-[0.7188rem] font-bold px-2.5 py-1 rounded-md border-0 cursor-pointer"
+              style={{ background: identifier ? "var(--amber)" : "var(--surface-2)", color: identifier ? "#1a1206" : "var(--text-3)" }}
+            >
+              Track
+            </button>
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
 }
 
 // A link is a first-class field, distinct from a free-text note. It unfurls:
@@ -588,6 +722,10 @@ const columns = [
   col.display({
     id: "link",
     cell: (info) => <LinkCell item={info.row.original} ctx={info.table.options.meta as Ctx} />,
+  }),
+  col.display({
+    id: "issues",
+    cell: (info) => <IssuesCell item={info.row.original} />,
   }),
   col.display({
     id: "description",
@@ -1161,6 +1299,7 @@ export function BoardView({
           <span>Due</span>
           <span>Progress</span>
           <span>Link</span>
+          <span>Issues</span>
           <span>Description</span>
           <span />
         </div>

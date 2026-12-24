@@ -120,4 +120,22 @@ describe("embedding pipeline", () => {
     )).rows as { status: string }[];
     expect(pending[0]?.status).toBe("pending"); // still queued, not failed
   });
+
+  it("text over the provider's token limit is shortened until it fits, not left to die", async () => {
+    const { idea } = await saveIdea(db, writer, {
+      workspaceId: wsId,
+      title: `emb long ${suffix}`,
+      description: "x".repeat(20_000),
+    });
+    const strict: EmbeddingProvider = {
+      ...fakeEmbed(),
+      async embed(texts) {
+        if (texts[0]!.length > 12_000)
+          throw new Error(`openai embeddings 400: {"error":{"message":"Invalid 'input[0]': maximum input length is 8192 tokens."}}`);
+        return fakeEmbed().embed(texts);
+      },
+    };
+    await housekeeperTick(db, fakeLlm, strict);
+    expect(await embOf(idea.id)).toBeTruthy();
+  });
 });

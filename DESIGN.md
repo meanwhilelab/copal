@@ -67,7 +67,7 @@ Because the tool surface is client-agnostic, none of these choices is a marriage
 
 1. **Reactive (phase 1):** all conversation with the corpus runs through Hermes's harness (Telegram now, web/mobile adapters on its gateway later).
 2. **Proactive (phase 2):** Hermes's native cron/routines call Copal's tools on schedule — a morning digest across boards delivered on Telegram, staleness nudges, resurfacing of sunk-but-resonant ideas. This is the launchpad in conversational form, for near-zero build.
-3. **Curatorial (phase 2) — the Librarian:** a nightly Hermes routine with full tool access roams the corpus and *proposes* discovered links, duplicate merges, and resurrections — advisory only, confirmed by Antonio in chat or console; a background agent never silently rewrites memory.
+3. **Curatorial (phase 2) — the Librarian:** a nightly Hermes routine with full tool access roams the corpus and *proposes* discovered links, duplicate merges, and resurrections — advisory only, confirmed by the owner in chat or console; a background agent never silently rewrites memory. *(Revised in 0.2.0: the Librarian now makes links itself, each typed `auto_related` with its reason, so they stay distinct from declared facts and can be undone. Merges are still confirmed by a person.)*
 
 The boundary that keeps the partnership safe: **Hermes makes Copal eloquent; it is never load-bearing for Copal's memory.** Data-integrity duties (capture, storage, the Housekeeper's guaranteed enrichment) live in the core and function with every client dead. If the Librarian misses a night, quality dips; nothing is lost.
 
@@ -86,7 +86,7 @@ The boundary that keeps the partnership safe: **Hermes makes Copal eloquent; it 
 - **link** — generic typed edge `(from, to, type, note, created_at)` across *all* entities, both regimes. A session-touches-idea link carries the per-idea note: *where the thinking stopped, declared next step*. An idea's trail = its touch links ordered by time.
 - **Graduation** — `promote_idea`: an idea that becomes work spawns a spine item, keeping its links to every session and content piece that formed it. (The "SPEC" status living awkwardly in the current tracking tool becomes this seam.)
 
-Two kinds of connection, forever distinct: **declared links** (facts, phase 1) and **discovered links** (semantic resonance via pgvector, phase 2 — computed at read time, never stored as facts).
+Two kinds of connection, forever distinct: **declared links** (facts, phase 1) and **discovered links** (semantic resonance via pgvector, phase 2 — computed at read time, never stored as facts; since 0.2.0 the ones the Librarian judges useful are kept as `auto_related` links).
 
 ## Capture flow (decided: live extraction)
 
@@ -107,7 +107,7 @@ Writes are never blocked by it; failures retry. One tuned prompt per job → uni
 
 ## The resume readback (crown jewel)
 
-`get_context(anchor)` — for a board, item, or idea — returns compact, LLM-optimized structure: warm ideas with latest touch notes (where each stopped, next steps), relevant spine items with status, recent session handoffs, linked content refs; sunk items excluded by default. The client narrates: *"Last touched Tuesday. Fatture is in corso. Three warm threads: export feature — torn between A and B, leaning A, next step test on real data; pricing — waiting on the supplier email; a fresh spark about notifications, one mention."*
+`get_context(anchor)` — for a board, item, or idea — returns compact, LLM-optimized structure: warm ideas with latest touch notes (where each stopped, next steps), relevant spine items with status, recent session handoffs, linked content refs; sunk items excluded by default. The client narrates: *"Last touched Tuesday. Invoicing is in progress. Three warm threads: export feature — torn between A and B, leaning A, next step test on real data; pricing — waiting on the supplier email; a fresh spark about notifications, one mention."*
 
 Foreground/background is derived: recency and density of trail activity. Sunk items surface only via explicit search or (phase 2) semantic discovery.
 
