@@ -27,8 +27,8 @@ And one promise: **nothing is ever deleted.** Entities can *sink* out of the for
 
 - 🧠 **One memory, many clients.** A single **MCP** + REST surface. Point Claude, ChatGPT, an agent framework, or a script at it — none of them owns your memory. Agents get the full ladder: `search` to find, `get_context` to resume (budgeted summaries), `get_object` to deep-read any object in full.
 - 🔗 **Everything is a linkable object.** Ideas, items, sessions, and content connect to anything; explore your knowledge as a graph.
-- 🔎 **Semantic search + resonance.** Every capture self-embeds (**pgvector**, HNSW cosine); a nightly **Librarian** surfaces *discovered* connections between related material: a model decides which pairs belong together and links them, with its reason (marked `auto_related`). Only merges are left for you to confirm; proposals touching sunk material get their own quieter band ("from the material"), where accepting one can resurrect it.
-- 🧭 **The Librarian reads your item's material for you.** A work item's **description** is your framing — the lens. From it, the Librarian compiles the item's **Context**: a chronological synthesis of everything linked to the item (what came first, what superseded what, what has sunk), recompiled automatically as links and descriptions change, and handed to any agent that resumes on the item via `get_context`. Optionally (`LINEAR_API_KEY`), every **Linear issue** an item tracks — any number of them, sub-issue trees included — joins the reading, kept current automatically.
+- 🔎 **Semantic search + resonance.** Every capture self-embeds (**pgvector**, HNSW cosine); every night, the **Librarian** compares each entry with its nearest neighbours, and a model decides which pairs really belong together. It links those itself (typed `auto_related`), with the reason shown on each link, and remembers the pairs it turned down. Only merges wait for you to confirm; proposals touching sunk material get their own quieter band ("from the material"), where accepting one can resurrect it.
+- 🧭 **The Librarian reads your item's material for you.** A work item's **description** is your framing — the lens. From it, the Librarian compiles the item's **Context**: a chronological synthesis of everything linked to the item (what came first, what superseded what, what has sunk), recompiled automatically as links and descriptions change, and handed to any agent that resumes on the item via `get_context`. Optionally (`LINEAR_API_KEY`), every **Linear issue** an item tracks — any number of them, sub-issue trees included — joins the reading, kept current automatically. The board's **Issues** column shows them and lets you add or remove them.
 - 🔗📤 **Share an item with anyone.** One revocable public link per item (`/s/<token>` — 256-bit token, hashed at rest, shown once) renders a read-only page with the item's identity, description, and Context — never its connections. Links unfurl richly in messaging apps, while the whole app stays **noindex** to search engines.
 - 🪶 **A calm background worker.** The **Housekeeper** distills conversation transcripts into resumable handoff summaries and catalogues content — on a configurable model chain with automatic failover and a hard daily spend cap.
 - 📝 **Markdown-native reader**, board drag-and-drop, inline-editable cells, file attachments, and a clean Linear-style console.
@@ -57,7 +57,7 @@ LLM clients (Claude · ChatGPT · Hermes · n8n)
 - **Backend:** Node 22 + TypeScript, Fastify, Drizzle ORM, the official MCP SDK.
 - **Store:** PostgreSQL 16 with `pgvector` (full-text now, semantic vectors always).
 - **Console:** Vite + React 19 + Tailwind — a fast SPA served by the same process.
-- **AI:** a configurable, provider-agnostic model chain (Google Gemini / Anthropic / add your own) for summaries; OpenAI embeddings for search. All optional — capture works with no keys at all.
+- **AI:** a configurable, provider-agnostic model chain (Anthropic Claude / OpenAI / Google Gemini / add your own) for summaries and the Librarian's decisions; OpenAI embeddings for search. All optional — capture works with no keys at all.
 
 ## Quick start
 
@@ -70,6 +70,7 @@ npm ci
 npm run db:migrate
 npm run db:seed               # optional: a starter workspace + example board
 npm run mint-token -- me read,write,admin
+npm --prefix console ci && npm run console:build   # the web console
 npm run build && npm start    # serves the API + console on :8787
 ```
 
@@ -93,7 +94,7 @@ Any MCP-capable client works (Claude, ChatGPT, your own agents), but Hermes + Co
 
 ## Status
 
-Early but daily-driven and hardened: migrations, tests, CI, an audit log, and a `/status` monitor endpoint are in place. APIs may still shift before a tagged release. Contributions and issues welcome.
+Early but daily-driven and hardened: migrations, tests, CI, an audit log, and a `/status` monitor endpoint are in place. APIs may still shift before 1.0; see the [releases](https://github.com/meanwhilelab/copal/releases) for changes and upgrade notes. Contributions and issues welcome.
 
 ## License
 

@@ -68,6 +68,7 @@ Copy the printed token — it's shown once.
 ## 5. Run
 
 ```bash
+npm --prefix console ci && npm run console:build   # build the web console (once, and after updates)
 npm run build && npm start      # backend (serves the API + the console) on :8787
 # or, for development:  npm run dev
 ```
