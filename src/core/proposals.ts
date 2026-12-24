@@ -7,7 +7,7 @@ import { sessionTitleSql } from "./display.js";
 import { NotFoundError } from "./errors.js";
 import { enqueueItemContext } from "./jobs.js";
 import { labelDerived } from "./provenance.js";
-import { sinkEntity } from "./links.js";
+import { AUTO_LINK_TYPE, sinkEntity } from "./links.js";
 
 export type ProposalKind = "link" | "merge" | "resurrect";
 
@@ -69,9 +69,83 @@ export async function listProposals(db: Db) {
   }));
 }
 
+export type Pair = { aType: string; aId: string; bType: string; bId: string };
+
+/** Matches rows joining the pair in either direction (links and proposals share the columns). */
+const joins = (p: Pair) => sql`(
+  (from_type=${p.aType} AND from_id=${p.aId}::uuid AND to_type=${p.bType} AND to_id=${p.bId}::uuid)
+  OR (from_type=${p.bType} AND from_id=${p.bId}::uuid AND to_type=${p.aType} AND to_id=${p.aId}::uuid))`;
+
+const itemIds = (p: Pair) => [
+  ...(p.aType === "item" ? [p.aId] : []),
+  ...(p.bType === "item" ? [p.bId] : []),
+];
+
 /**
- * Accept a proposal — the ONE place a discovered connection becomes a fact,
- * and only by human action:
+ * The model said yes: connect the pair, with its reason on the link. A pair that is
+ * already linked is left as it is (an earlier automatic link gets the new reason),
+ * and a pair a person dismissed stays apart. The `accepted` proposal row is the
+ * record of the decision, and stops a link a person later removes from coming back.
+ * Returns the items whose context must be recompiled.
+ */
+export async function connectPair(db: Db, p: Pair, score: number | undefined, rationale: string): Promise<string[]> {
+  return db.transaction(async (tx) => {
+    const run = async (q: ReturnType<typeof sql>) => (await tx.execute(q)).rows as Record<string, unknown>[];
+    const known = await run(sql`SELECT id, status FROM proposals WHERE kind='link' AND ${joins(p)} FOR UPDATE`);
+    if (known.some((r) => r.status === "dismissed")) return [];
+    if (known.length > 0)
+      await run(sql`UPDATE proposals SET status='accepted', rationale=${rationale}, updated_at=now()
+                    WHERE kind='link' AND ${joins(p)}`);
+    else
+      await tx.insert(proposals).values({
+        kind: "link", fromType: p.aType, fromId: p.aId, toType: p.bType, toId: p.bId,
+        score, rationale, suggestedLinkType: AUTO_LINK_TYPE, status: "accepted",
+      });
+
+    const linked = await run(sql`SELECT link_type FROM links WHERE ${joins(p)}`);
+    if (linked.length > 0) {
+      await run(sql`UPDATE links SET note=${rationale} WHERE link_type=${AUTO_LINK_TYPE} AND ${joins(p)}`);
+      return linked.some((l) => l.link_type === AUTO_LINK_TYPE) ? itemIds(p) : [];
+    }
+    const [link] = await tx
+      .insert(links)
+      .values({ fromType: p.aType, fromId: p.aId, toType: p.bType, toId: p.bId, linkType: AUTO_LINK_TYPE, note: rationale })
+      .returning();
+    await recordEvent(tx as unknown as Db, null, {
+      action: "link",
+      entityType: "link",
+      entityId: link!.id,
+      detail: { from: { type: p.aType, id: p.aId }, to: { type: p.bType, id: p.bId }, linkType: AUTO_LINK_TYPE },
+    });
+    return itemIds(p);
+  });
+}
+
+/**
+ * The model said no: remove the pair's automatic link, if any. Declared links are
+ * never touched. An open or accepted proposal becomes `rejected`, which (unlike
+ * `dismissed`) lets the pair be judged again if either text changes.
+ */
+export async function rejectPair(db: Db, p: Pair): Promise<string[]> {
+  return db.transaction(async (tx) => {
+    const run = async (q: ReturnType<typeof sql>) => (await tx.execute(q)).rows;
+    const removed = await run(sql`DELETE FROM links WHERE link_type=${AUTO_LINK_TYPE} AND ${joins(p)} RETURNING id`);
+    await run(sql`UPDATE proposals SET status='rejected', updated_at=now()
+                  WHERE kind='link' AND status IN ('pending', 'accepted') AND ${joins(p)}
+                    AND NOT EXISTS (SELECT 1 FROM links WHERE ${joins(p)})`);
+    if (removed.length === 0) return [];
+    await recordEvent(tx as unknown as Db, null, {
+      action: "unlink",
+      entityType: "link",
+      detail: { a: { type: p.aType, id: p.aId }, b: { type: p.bType, id: p.bId } },
+    });
+    return itemIds(p);
+  });
+}
+
+/**
+ * Accept a proposal — where a person turns a discovered connection into a
+ * declared fact (connectPair makes the Librarian's own, separately typed ones):
  *  - link:      create a declared link between the two entities
  *  - merge:     sink the `to` entity (the duplicate) + link it duplicate_of the `from`
  *  - resurrect: un-sink the `from` idea (bring it back to the foreground)

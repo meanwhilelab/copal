@@ -180,6 +180,40 @@ async function loadLinkCounts(
   return counts;
 }
 
+export type TrackedIssue = { contentId: string; identifier: string; title: string; url: string };
+
+/**
+ * The Linear issues each item tracks — the 'tracks' edges to linear content
+ * rows, in one query for the whole board. The identifier is derived from the
+ * canonical source_url rather than the title, because the title is only the
+ * bare identifier until the first compile fetches the real one.
+ */
+export async function loadTrackedIssues(db: Db, itemIds: string[]): Promise<Map<string, TrackedIssue[]>> {
+  const tracked = new Map<string, TrackedIssue[]>();
+  if (itemIds.length === 0) return tracked;
+  const idList = sql.join(itemIds.map((id) => sql`${id}::uuid`), sql`, `);
+  const rows = (
+    await db.execute(sql`
+    SELECT l.from_id AS item_id, c.id AS content_id, c.title, c.source_url,
+           substring(c.source_url from '/issue/([A-Za-z][A-Za-z0-9]*-[0-9]+)') AS identifier
+      FROM links l
+      JOIN contents c ON c.id = l.to_id AND c.source_type='linear' AND c.redacted_at IS NULL
+     WHERE l.from_type='item' AND l.from_id IN (${idList}) AND l.link_type='tracks'
+     ORDER BY c.created_at ASC`)
+  ).rows as { item_id: string; content_id: string; title: string; source_url: string; identifier: string | null }[];
+  for (const r of rows) {
+    const list = tracked.get(r.item_id) ?? [];
+    list.push({
+      contentId: r.content_id,
+      identifier: r.identifier ?? r.title,
+      title: r.title,
+      url: r.source_url,
+    });
+    tracked.set(r.item_id, list);
+  }
+  return tracked;
+}
+
 /** Board + its items grouped by status. Sunk items only when includeSunk. */
 export async function getBoard(db: Db, boardId: string, includeSunk = false) {
   const board = await db.query.boards.findFirst({ where: eq(boards.id, boardId) });
@@ -190,10 +224,19 @@ export async function getBoard(db: Db, boardId: string, includeSunk = false) {
       : and(eq(items.boardId, boardId), isNull(items.sunkAt)),
     orderBy: (t, { desc }) => [desc(t.updatedAt)],
   });
-  const linkCounts = await loadLinkCounts(db, rows.map((it) => it.id));
+  const itemIds = rows.map((it) => it.id);
+  const [linkCounts, trackedIssues] = await Promise.all([
+    loadLinkCounts(db, itemIds),
+    loadTrackedIssues(db, itemIds),
+  ]);
   const withCounts = rows.map((it) => {
     const entry = linkCounts.get(it.id);
-    return { ...it, linkCounts: entry?.linkCounts ?? {}, sunkLinkCount: entry?.sunkLinkCount ?? 0 };
+    return {
+      ...it,
+      linkCounts: entry?.linkCounts ?? {},
+      sunkLinkCount: entry?.sunkLinkCount ?? 0,
+      trackedIssues: trackedIssues.get(it.id) ?? [],
+    };
   });
   const grouped: Record<string, typeof withCounts> = {};
   for (const it of withCounts) (grouped[it.status] ??= []).push(it);

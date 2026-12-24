@@ -25,6 +25,15 @@ export type Item = {
   sunkAt: string | null;
   linkCounts?: Record<string, number>;
   sunkLinkCount?: number;
+  trackedIssues?: TrackedIssue[];
+};
+
+/** A Linear issue an item tracks — a content object joined by a 'tracks' edge. */
+export type TrackedIssue = {
+  contentId: string;
+  identifier: string;
+  title: string;
+  url: string;
 };
 
 export type BoardDetail = {
@@ -120,7 +129,7 @@ export type ContentDetail = {
   catalogue: { summary?: string; tags?: string[] } | null;
 };
 
-export type Connection = { type: string; id: string; link_type: string; title: string; sunk: boolean };
+export type Connection = { type: string; id: string; link_type: string; title: string; sunk: boolean; reason?: string };
 export type ObjectResonance = { entity_type: string; entity_id: string; title: string; similarity: number };
 export type ObjectDetail = {
   type: string;

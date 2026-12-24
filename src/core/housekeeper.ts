@@ -6,10 +6,11 @@ import { contents, embeddings, items, llmUsage, sessions } from "../db/schema.js
 import { recordEvent } from "./audit.js";
 import { sessionTitleSql } from "./display.js";
 import type { EmbeddingProvider } from "./embeddings.js";
-import { enqueueEmbed, type EntityType } from "./jobs.js";
+import { enqueueEmbed, enqueueItemContext, type EntityType } from "./jobs.js";
+import { AUTO_LINK_TYPE } from "./links.js";
 import { refreshLinearIssues } from "./linear-issues.js";
 import { costMicros, type LlmProvider } from "./llm.js";
-import { createProposal } from "./proposals.js";
+import { connectPair, createProposal, rejectPair, type Pair } from "./proposals.js";
 
 const HK = config.capture.housekeeper;
 
@@ -225,6 +226,19 @@ async function resolveEmbedText(db: Db, entityType: EntityType, entityId: string
   return text ? text.slice(0, cap) : null;
 }
 
+/** Token density varies (markdown, URLs, Italian), so a character cap alone can't
+ *  guarantee a fit: when the provider says the input is too long, shorten and retry. */
+async function embedFitting(provider: EmbeddingProvider, text: string) {
+  for (let input = text; ; input = input.slice(0, Math.floor(input.length * 0.75))) {
+    try {
+      return await provider.embed([input]);
+    } catch (err) {
+      const tooLong = err instanceof Error && /maximum (input|context) length/i.test(err.message);
+      if (!tooLong || input.length < 1000) throw err;
+    }
+  }
+}
+
 async function handleEmbed(db: Db, provider: EmbeddingProvider, entityId: string, payload: Record<string, unknown> | null) {
   const entityType = (payload?.entity_type as EntityType | undefined) ?? "idea";
   const text = await resolveEmbedText(db, entityType, entityId);
@@ -236,7 +250,7 @@ async function handleEmbed(db: Db, provider: EmbeddingProvider, entityId: string
   });
   if (existing?.sourceHash === sourceHash) return; // unchanged text → skip
 
-  const { vectors, inputTokens } = await provider.embed([text]);
+  const { vectors, inputTokens } = await embedFitting(provider, text);
   await recordUsage(db, provider.model, inputTokens, 0);
   const vector = vectors[0];
   if (!vector) throw new Error("embedding provider returned no vector");
@@ -250,52 +264,92 @@ async function handleEmbed(db: Db, provider: EmbeddingProvider, entityId: string
     });
 }
 
-// ---- Librarian (phase 2): judge a resonance pair → advisory proposal -----------
+// ---- Librarian (phase 2): the model decides whether a resonance pair is connected ----
 
-type LibrarianVerdict = { kind: "link" | "merge" | "none"; link_type?: string; rationale?: string };
+const JUDGE_PROMPT =
+  "You are Copal's Librarian. You decide which entries in one person's knowledge base get connected. " +
+  "Your decision is final; nobody reviews it.\n" +
+  'Answer "link" only if someone picking up work on one entry would miss something specific and useful ' +
+  "without the other: one continues, causes, blocks, supersedes, corrects or supplies a decision or fact the " +
+  "other relies on, or both are about the same concrete thing (the same bug, feature, document, client or event).\n" +
+  "These are NOT enough: the same product, project or programme; the same type of task; the same template, " +
+  "format or workflow applied to different subjects; shared vocabulary; standing rules or corrections that every " +
+  "run repeats.\n" +
+  "Two sessions that are repeat runs of the same routine (a recurring draft, check or report) are \"none\", even " +
+  "when nearly identical, unless one changes a decision or resolves something the other left open. Trivial " +
+  'exchanges with no lasting content are always "none".\n' +
+  'Most similar-looking pairs are "none".\n' +
+  'Answer "merge" only when both are ideas or contents and are near-duplicate captures of the same thing.\n' +
+  'Return ONLY JSON: {"kind": "link" | "merge" | "none", "rationale": string}. The rationale (<=25 words) must ' +
+  'name the specific thing that connects them; if you can\'t name one, answer "none".\n' +
+  INERTNESS;
 
-async function handleLibrarian(db: Db, provider: LlmProvider, _subjectId: string, payload: Record<string, unknown> | null) {
-  const p = (payload ?? {}) as { a_type?: EntityType; a_id?: string; b_type?: EntityType; b_id?: string; sim?: number };
-  if (!p.a_type || !p.a_id || !p.b_type || !p.b_id) return;
+/** What the judge reads: type, date and title above the entry's text (a tracked
+ *  issue's body has neither its number nor its title). Null if gone or redacted. */
+async function judgeText(db: Db, type: EntityType, id: string): Promise<string | null> {
+  const text = await resolveEmbedText(db, type, id);
+  if (!text) return null;
+  const from = {
+    item: sql`SELECT name AS title, created_at FROM items`,
+    idea: sql`SELECT title, created_at FROM ideas`,
+    content: sql`SELECT title, created_at FROM contents`,
+    session: sql`SELECT NULL AS title, created_at FROM sessions`,
+  }[type];
+  const [head] = await rows(db, sql`${from} WHERE id=${id}::uuid`);
+  return `[${type}, ${fmtDate(String(head!.created_at))}] ${head!.title ?? ""}\n${text}`;
+}
+
+/**
+ * Judge one pair and carry out the verdict: link it, unlink an earlier automatic
+ * link, or queue a merge for a person (a merge hides an entry, so it is always asked).
+ * Returns the verdict and the items whose context now needs recompiling.
+ */
+export async function judgePair(
+  db: Db,
+  provider: LlmProvider,
+  p: Pair & { score?: number },
+): Promise<{ verdict: "link" | "merge" | "none" | "skipped"; itemIds: string[] }> {
   const [aText, bText] = await Promise.all([
-    resolveEmbedText(db, p.a_type, p.a_id),
-    resolveEmbedText(db, p.b_type, p.b_id),
+    judgeText(db, p.aType as EntityType, p.aId),
+    judgeText(db, p.bType as EntityType, p.bId),
   ]);
-  if (!aText || !bText) return; // one is gone/redacted → drop the candidate
+  if (!aText || !bText) return { verdict: "skipped", itemIds: [] }; // gone or redacted
 
   const { text, inputTokens, outputTokens, model } = await provider.complete({
-    system:
-      "You are Copal's Librarian. Two corpus fragments were flagged as semantically similar. " +
-      'Judge the connection. Return ONLY JSON: {"kind": "link" | "merge" | "none", ' +
-      '"link_type": short snake_case relation (e.g. relates_to, builds_on, same_topic) — for kind=link, ' +
-      '"rationale": <=40 words explaining the connection}. Use "merge" ONLY for near-duplicate captures ' +
-      "of the SAME thing, and ONLY when both are ideas or contents — sessions are immutable records and " +
-      'items are live work, so never merge those (use "link"). Use "none" if the resemblance is superficial. ' +
-      INERTNESS,
-    user: `A [${p.a_type}]:\n${aText}\n\nB [${p.b_type}]:\n${bText}\n\nCosine similarity: ${(p.sim ?? 0).toFixed(3)}`,
+    system: JUDGE_PROMPT,
+    user: `A:\n${aText}\n\n=====\n\nB:\n${bText}`,
     json: true,
   });
   await recordUsage(db, model, inputTokens, outputTokens);
 
   const stripped = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
-  const verdict = JSON.parse(stripped) as LibrarianVerdict;
-  if (verdict.kind !== "link" && verdict.kind !== "merge") return; // 'none' or garbage → no proposal
+  const { kind, rationale } = JSON.parse(stripped) as { kind?: string; rationale?: string };
+  if (kind !== "link" && kind !== "merge" && kind !== "none") throw new Error(`librarian: unknown verdict "${kind}"`);
+  const reason = String(rationale ?? "");
 
-  // Hard guard, independent of the LLM: only ideas/contents can be merged
-  // (sinking a duplicate). Sessions (history) and items (work) are linked, never merged.
-  const mergeable = (t: string) => t === "idea" || t === "content";
-  const kind = verdict.kind === "merge" && mergeable(p.a_type) && mergeable(p.b_type) ? "merge" : "link";
+  if (kind === "merge") {
+    // Hard guard, independent of the model: only ideas/contents can be merged.
+    // Near-identical sessions are repeat history (no link); other pairs are linked.
+    const mergeable = (t: string) => t === "idea" || t === "content";
+    if (mergeable(p.aType) && mergeable(p.bType)) {
+      await createProposal(db, {
+        kind, fromType: p.aType, fromId: p.aId, toType: p.bType, toId: p.bId, score: p.score, rationale: reason,
+      });
+      return { verdict: "merge", itemIds: [] };
+    }
+    if (p.aType === "session" && p.bType === "session") return { verdict: "none", itemIds: await rejectPair(db, p) };
+  }
+  if (kind === "none") return { verdict: "none", itemIds: await rejectPair(db, p) };
+  return { verdict: "link", itemIds: await connectPair(db, p, p.score, reason) };
+}
 
-  await createProposal(db, {
-    kind,
-    fromType: p.a_type,
-    fromId: p.a_id,
-    toType: p.b_type,
-    toId: p.b_id,
-    score: p.sim,
-    rationale: verdict.rationale,
-    suggestedLinkType: verdict.link_type ?? (kind === "link" ? "same_topic" : undefined),
+async function handleLibrarian(db: Db, provider: LlmProvider, _subjectId: string, payload: Record<string, unknown> | null) {
+  const p = (payload ?? {}) as { a_type?: string; a_id?: string; b_type?: string; b_id?: string; sim?: number };
+  if (!p.a_type || !p.a_id || !p.b_type || !p.b_id) return;
+  const { itemIds } = await judgePair(db, provider, {
+    aType: p.a_type, aId: p.a_id, bType: p.b_type, bId: p.b_id, score: p.sim,
   });
+  for (const id of itemIds) await enqueueItemContext(db, id);
 }
 
 // ---- item context: Librarian synthesis of an item's linked material ------------
@@ -311,7 +365,7 @@ type ItemConnection = {
 };
 
 /** Same declared-connection semantics as objects.ts's loadConnections — minus
- *  the touches/attachment trail — plus each end's and each link's timestamps,
+ *  the touches/attachment trail, and only the strongest few automatic links — plus each end's and each link's timestamps,
  *  so the compiled context can reason chronologically. Oldest first. */
 async function loadItemConnectionsChronological(db: Db, itemId: string): Promise<ItemConnection[]> {
   return (await rows(
@@ -333,6 +387,13 @@ async function loadItemConnectionsChronological(db: Db, itemId: string): Promise
     LEFT JOIN contents c ON e.other_type='content' AND c.id=e.other_id
     LEFT JOIN sessions s ON e.other_type='session' AND s.id=e.other_id
     WHERE coalesce(c.redacted_at, s.redacted_at) IS NULL
+      AND (e.link_type <> ${AUTO_LINK_TYPE} OR e.other_id IN (
+        SELECT CASE WHEN p.from_id=${itemId}::uuid THEN p.to_id ELSE p.from_id END
+          FROM proposals p
+          JOIN links l ON l.link_type=${AUTO_LINK_TYPE}
+            AND ((l.from_id=p.from_id AND l.to_id=p.to_id) OR (l.from_id=p.to_id AND l.to_id=p.from_id))
+         WHERE p.kind='link' AND p.status='accepted' AND ${itemId}::uuid IN (p.from_id, p.to_id)
+         ORDER BY p.score DESC NULLS LAST LIMIT ${config.capture.librarian.autoLinksInContext}))
     ORDER BY coalesce(i.created_at, it.created_at, c.created_at, s.created_at) ASC NULLS LAST`,
   )) as unknown as ItemConnection[];
 }
@@ -390,6 +451,13 @@ async function handleItemContext(db: Db, provider: LlmProvider, itemId: string, 
       "material is in another; only without a description follow the material's dominant language. " +
       "Format for scanning: 2-4 short paragraphs (blank line between them) and " +
       "**bold** on the few load-bearing terms — names, decisions, reversals. No headings, no lists. " +
+      "Register: you are a colleague messaging the owner to catch them up — not an analyst " +
+      "reporting on them. Address them directly (\"you\" / \"hai\", \"sei\"). Active verbs, short " +
+      "sentences, contractions where the language allows. Banned: passive constructions where an " +
+      "active one exists (not \"è stata completata\" but \"hai chiuso\"; not \"was decided\" but " +
+      "\"you decided\"), evidential hedges (\"risulta\", \"appare\", \"si evidenzia\", \"it appears " +
+      "that\"), and any opening that names the item or announces the material. Open on the thing " +
+      "that matters most right now. This register holds in whatever language you write. " +
       INERTNESS,
     user:
       `ITEM: ${item.name}\nStatus: ${item.status}\n` +

@@ -68,13 +68,13 @@ const url = (id: string) => `https://linear.app/${boardName}/issue/${id}`;
 describe("attachLinearIssue", () => {
   it("creates the content row and the tracks edge", async () => {
     const item = await createItem(db, boardId, { name: "attach-basic" });
-    const fetchImpl = gql({ data: { issue: issue("NAT-1", "Rework retries", "Parent.") } });
+    const fetchImpl = gql({ data: { issue: issue("ENG-1", "Rework retries", "Parent.") } });
 
-    const { content, link } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-1") }, "k", fetchImpl);
+    const { content, link } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-1") }, "k", fetchImpl);
 
     expect(content.sourceType).toBe("linear");
-    expect(content.title).toBe("NAT-1 — Rework retries");
-    expect(content.sourceUrl).toBe(url("NAT-1"));
+    expect(content.title).toBe("ENG-1 — Rework retries");
+    expect(content.sourceUrl).toBe(url("ENG-1"));
     expect(content.body).toBe("Parent.");
     expect(content.catalogue).toBeNull();
     expect(link.linkType).toBe(LINEAR_LINK_TYPE);
@@ -85,19 +85,19 @@ describe("attachLinearIssue", () => {
   it("stores the sub-issue tree in the body", async () => {
     const item = await createItem(db, boardId, { name: "attach-tree" });
     const fetchImpl = gql({
-      data: { issue: issue("NAT-2", "Epic", "Parent.", [issue("NAT-3", "Slice", null)]) },
+      data: { issue: issue("ENG-2", "Epic", "Parent.", [issue("ENG-3", "Slice", null)]) },
     });
 
-    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-2") }, "k", fetchImpl);
-    expect(content.body).toContain("└─ NAT-3 — Slice [In Progress]");
+    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-2") }, "k", fetchImpl);
+    expect(content.body).toContain("└─ ENG-3 — Slice [In Progress]");
   });
 
   it("canonicalises the URL, so the slugged and bare forms are one row", async () => {
     const item = await createItem(db, boardId, { name: "attach-canon" });
-    const fetchImpl = gql({ data: { issue: issue("NAT-4", "Canon", "One.") } });
+    const fetchImpl = gql({ data: { issue: issue("ENG-4", "Canon", "One.") } });
 
-    const a = await attachLinearIssue(db, writer, { itemId: item.id, url: `${url("NAT-4")}/ship-it?x=1` }, "k", fetchImpl);
-    const b = await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-4") }, "k", fetchImpl);
+    const a = await attachLinearIssue(db, writer, { itemId: item.id, url: `${url("ENG-4")}/ship-it?x=1` }, "k", fetchImpl);
+    const b = await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-4") }, "k", fetchImpl);
 
     expect(a.content.id).toBe(b.content.id);
     expect(a.link.id).toBe(b.link.id);
@@ -106,10 +106,10 @@ describe("attachLinearIssue", () => {
   it("shares one content row between two items tracking the same issue", async () => {
     const one = await createItem(db, boardId, { name: "share-a" });
     const two = await createItem(db, boardId, { name: "share-b" });
-    const fetchImpl = gql({ data: { issue: issue("NAT-5", "Shared", "Body.") } });
+    const fetchImpl = gql({ data: { issue: issue("ENG-5", "Shared", "Body.") } });
 
-    const a = await attachLinearIssue(db, writer, { itemId: one.id, url: url("NAT-5") }, "k", fetchImpl);
-    const b = await attachLinearIssue(db, writer, { itemId: two.id, url: url("NAT-5") }, "k", fetchImpl);
+    const a = await attachLinearIssue(db, writer, { itemId: one.id, url: url("ENG-5") }, "k", fetchImpl);
+    const b = await attachLinearIssue(db, writer, { itemId: two.id, url: url("ENG-5") }, "k", fetchImpl);
 
     expect(b.content.id).toBe(a.content.id);
     expect(b.link.id).not.toBe(a.link.id);
@@ -117,7 +117,7 @@ describe("attachLinearIssue", () => {
 
   it("lets several issues be tracked by one item", async () => {
     const item = await createItem(db, boardId, { name: "many" });
-    for (const id of ["NAT-6", "NAT-7", "NAT-8"]) {
+    for (const id of ["ENG-6", "ENG-7", "ENG-8"]) {
       await attachLinearIssue(db, writer, { itemId: item.id, url: url(id) }, "k", gql({ data: { issue: issue(id, id, "b") } }));
     }
     const edges = await db.execute(
@@ -128,28 +128,28 @@ describe("attachLinearIssue", () => {
 
   it("creates a reference-only row when no API key is configured", async () => {
     const item = await createItem(db, boardId, { name: "no-key" });
-    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-9") }, null);
-    expect(content.title).toBe("NAT-9");
+    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-9") }, null);
+    expect(content.title).toBe("ENG-9");
     expect(content.body).toBeNull();
   });
 
   it("creates a reference-only row when Linear is unreachable", async () => {
     const item = await createItem(db, boardId, { name: "dead-api" });
-    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-10") }, "k", dead);
+    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-10") }, "k", dead);
     expect(content.body).toBeNull();
   });
 
   it("never overwrites a good snapshot with nulls when a later fetch fails", async () => {
     const item = await createItem(db, boardId, { name: "keep-good" });
-    await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-11") }, "k", gql({ data: { issue: issue("NAT-11", "Good", "Kept.") } }));
-    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-11") }, "k", dead);
+    await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-11") }, "k", gql({ data: { issue: issue("ENG-11", "Good", "Kept.") } }));
+    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-11") }, "k", dead);
     expect(content.body).toBe("Kept.");
-    expect(content.title).toBe("NAT-11 — Good");
+    expect(content.title).toBe("ENG-11 — Good");
   });
 
   it("enqueues an embed job but never a catalogue job", async () => {
     const item = await createItem(db, boardId, { name: "jobs" });
-    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-12") }, "k", gql({ data: { issue: issue("NAT-12", "J", "b") } }));
+    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-12") }, "k", gql({ data: { issue: issue("ENG-12", "J", "b") } }));
     const jobs = await db.execute(sql`SELECT kind FROM jobs WHERE subject_id = ${content.id}::uuid`);
     const kinds = jobs.rows.map((r) => (r as { kind: string }).kind);
     expect(kinds).toContain("embed");
@@ -158,7 +158,7 @@ describe("attachLinearIssue", () => {
 
   it("enqueues an item_context recompile, because 'tracks' is not context-exempt", async () => {
     const item = await createItem(db, boardId, { name: "recompile" });
-    await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-13") }, "k", gql({ data: { issue: issue("NAT-13", "R", "b") } }));
+    await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-13") }, "k", gql({ data: { issue: issue("ENG-13", "R", "b") } }));
     const jobs = await db.execute(
       sql`SELECT count(*)::int AS n FROM jobs WHERE kind='item_context' AND subject_id=${item.id}::uuid`,
     );
@@ -176,19 +176,19 @@ describe("attachLinearIssue", () => {
 describe("refreshLinearIssues", () => {
   it("rewrites the body when the issue moved", async () => {
     const item = await createItem(db, boardId, { name: "refresh" });
-    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-20") }, "k", gql({ data: { issue: issue("NAT-20", "Before", "Old body.") } }));
+    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-20") }, "k", gql({ data: { issue: issue("ENG-20", "Before", "Old body.") } }));
 
-    const n = await refreshLinearIssues(db, item.id, "k", gql({ data: { issue: issue("NAT-20", "After", "New body.") } }));
+    const n = await refreshLinearIssues(db, item.id, "k", gql({ data: { issue: issue("ENG-20", "After", "New body.") } }));
 
     expect(n).toBe(1);
     const row = await db.query.contents.findFirst({ where: eq(contents.id, content.id) });
     expect(row!.body).toBe("New body.");
-    expect(row!.title).toBe("NAT-20 — After");
+    expect(row!.title).toBe("ENG-20 — After");
   });
 
   it("keeps the cached row when Linear is unreachable", async () => {
     const item = await createItem(db, boardId, { name: "refresh-dead" });
-    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-21") }, "k", gql({ data: { issue: issue("NAT-21", "Cached", "Cached body.") } }));
+    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-21") }, "k", gql({ data: { issue: issue("ENG-21", "Cached", "Cached body.") } }));
 
     await refreshLinearIssues(db, item.id, "k", dead);
 
@@ -198,7 +198,7 @@ describe("refreshLinearIssues", () => {
 
   it("is a no-op without an API key", async () => {
     const item = await createItem(db, boardId, { name: "refresh-nokey" });
-    await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-22") }, null);
+    await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-22") }, null);
     expect(await refreshLinearIssues(db, item.id, null)).toBe(0);
   });
 
@@ -210,14 +210,14 @@ describe("refreshLinearIssues", () => {
   it("refreshes at most ten issues per call", async () => {
     const item = await createItem(db, boardId, { name: "refresh-bound" });
     for (let i = 0; i < 12; i++) {
-      const id = `NAT-3${i}`;
+      const id = `ENG-3${i}`;
       await attachLinearIssue(db, writer, { itemId: item.id, url: url(id) }, "k", gql({ data: { issue: issue(id, id, "b") } }));
     }
 
     let calls = 0;
     const counting = (async () => {
       calls++;
-      return { ok: true, json: async () => ({ data: { issue: issue("NAT-30", "Refreshed", "new") } }) };
+      return { ok: true, json: async () => ({ data: { issue: issue("ENG-30", "Refreshed", "new") } }) };
     }) as unknown as typeof fetch;
 
     expect(await refreshLinearIssues(db, item.id, "k", counting)).toBe(10);
@@ -228,7 +228,7 @@ describe("refreshLinearIssues", () => {
 describe("detaching a tracked issue", () => {
   it("removes the edge, keeps the row, and enqueues a recompile", async () => {
     const item = await createItem(db, boardId, { name: "detach" });
-    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("NAT-40") }, "k", gql({ data: { issue: issue("NAT-40", "Detach me", "b") } }));
+    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-40") }, "k", gql({ data: { issue: issue("ENG-40", "Detach me", "b") } }));
     await db.execute(sql`DELETE FROM jobs WHERE kind='item_context' AND subject_id=${item.id}::uuid`);
 
     await removeLink(db, { type: "item", id: item.id }, { type: "content", id: content.id }, writer);

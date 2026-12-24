@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { sessionTitleSql } from "./display.js";
 import type { EntityType } from "./jobs.js";
+import { AUTO_LINK_TYPE } from "./links.js";
 
 export type Neighbor = {
   entity_type: string;
@@ -44,11 +45,11 @@ export async function semanticNeighbors(
     LEFT JOIN contents c  ON e.entity_type = 'content' AND c.id = e.entity_id
     LEFT JOIN sessions s  ON e.entity_type = 'session' AND s.id = e.entity_id
     WHERE NOT (e.entity_type = ${anchorType} AND e.entity_id = ${anchorId}::uuid)
-      -- not already a declared link (either direction, any type)
+      -- not already a declared link (either direction; automatic links stay discoveries)
       AND NOT EXISTS (
-        SELECT 1 FROM links l WHERE
+        SELECT 1 FROM links l WHERE l.link_type <> ${AUTO_LINK_TYPE} AND (
           (l.from_type = ${anchorType} AND l.from_id = ${anchorId}::uuid AND l.to_type = e.entity_type AND l.to_id = e.entity_id)
-          OR (l.to_type = ${anchorType} AND l.to_id = ${anchorId}::uuid AND l.from_type = e.entity_type AND l.from_id = e.entity_id)
+          OR (l.to_type = ${anchorType} AND l.to_id = ${anchorId}::uuid AND l.from_type = e.entity_type AND l.from_id = e.entity_id))
       )
       -- exclude sunk (faded) and redacted rows
       AND coalesce(i.sunk_at, it.sunk_at, c.sunk_at) IS NULL

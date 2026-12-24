@@ -1,8 +1,10 @@
 import { sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
+import { loadTrackedIssues } from "./boards.js";
 import { sessionTitle, sessionTitleSql } from "./display.js";
 import { NotFoundError } from "./errors.js";
 import { labelDerived } from "./provenance.js";
+import { AUTO_LINK_TYPE } from "./links.js";
 import { semanticNeighbors } from "./resonance.js";
 import { warmthBand } from "./ideas.js";
 
@@ -21,8 +23,14 @@ const one = async (db: Db, q: ReturnType<typeof sql>): Promise<Row | undefined> 
 export async function getObject(db: Db, type: ObjectType, id: string) {
   if (!TYPES.includes(type)) throw new NotFoundError(`object type ${type}`);
   const native = await loadNative(db, type, id);
-  const connections = await loadConnections(db, type, id);
-  const resonances = await semanticNeighbors(db, type, id, { limit: 6 }).catch(() => []);
+  const connections = (await loadConnections(db, type, id)).map(({ reason, ...c }) =>
+    reason ? { ...c, reason: labelDerived(String(reason), "machine-summary") } : c,
+  );
+  // Automatic links are already listed under connections; don't show them twice.
+  const linked = new Set(connections.map((c) => `${c.type}:${c.id}`));
+  const resonances = (await semanticNeighbors(db, type, id, { limit: 6 }).catch(() => [])).filter(
+    (n) => !linked.has(`${n.entity_type}:${n.entity_id}`),
+  );
   return { type, id, ...native, connections, resonances };
 }
 
@@ -46,6 +54,8 @@ async function loadNative(db: Db, type: ObjectType, id: string) {
           FROM items i JOIN boards b ON b.id=i.board_id WHERE i.id=${id}::uuid`,
     );
     if (!r) throw new NotFoundError(`item ${id}`);
+    // The drawer's properties row renders these beside Link, same as the board.
+    const tracked = (await loadTrackedIssues(db, [id])).get(id) ?? [];
     return {
       title: r.name as string,
       body: (r.description as string) ?? null,
@@ -64,6 +74,7 @@ async function loadNative(db: Db, type: ObjectType, id: string) {
         context_compiled_at: r.context_compiled_at,
         context_pending: r.context_pending === true,
         version: r.version,
+        tracked_issues: tracked,
       },
     };
   }
@@ -115,14 +126,14 @@ async function loadConnections(db: Db, type: ObjectType, id: string) {
   return rows(
     db,
     sql`
-    SELECT e.other_type AS type, e.other_id AS id, e.link_type,
+    SELECT e.other_type AS type, e.other_id AS id, e.link_type, e.reason,
            coalesce(i.title, it.name, c.title, ${sql.raw(sessionTitleSql("s"))}) AS title,
            coalesce(i.sunk_at, it.sunk_at, c.sunk_at) IS NOT NULL AS sunk
     FROM (
-      SELECT l.to_type AS other_type, l.to_id AS other_id, l.link_type
+      SELECT l.to_type AS other_type, l.to_id AS other_id, l.link_type, CASE WHEN l.link_type=${AUTO_LINK_TYPE} THEN l.note END AS reason
         FROM links l WHERE l.from_type=${type} AND l.from_id=${id}::uuid AND l.link_type NOT IN ('touches', 'attachment')
       UNION
-      SELECT l.from_type, l.from_id, l.link_type
+      SELECT l.from_type, l.from_id, l.link_type, CASE WHEN l.link_type=${AUTO_LINK_TYPE} THEN l.note END
         FROM links l WHERE l.to_type=${type} AND l.to_id=${id}::uuid AND l.link_type NOT IN ('touches', 'attachment')
     ) e
     LEFT JOIN ideas i    ON e.other_type='idea'    AND i.id=e.other_id

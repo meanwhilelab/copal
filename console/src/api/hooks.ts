@@ -139,7 +139,11 @@ export const useTrackLinearIssue = () => {
   return useMutation({
     mutationFn: (b: { itemId: string; url: string }) =>
       api(`/items/${b.itemId}/linear`, { method: "POST", body: { url: b.url } }),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ["object"] }),
+    // The board renders tracked issues per item, so it needs refreshing too.
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["object"] });
+      void qc.invalidateQueries({ queryKey: ["board"] });
+    },
   });
 };
 export const useUnlink = () => {
@@ -147,7 +151,10 @@ export const useUnlink = () => {
   return useMutation({
     mutationFn: (b: { a_type: string; a_id: string; b_type: string; b_id: string }) =>
       api("/unlink", { method: "POST", body: b }),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ["object"] }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["object"] });
+      void qc.invalidateQueries({ queryKey: ["board"] }); // untracking an issue shows on the board
+    },
   });
 };
 

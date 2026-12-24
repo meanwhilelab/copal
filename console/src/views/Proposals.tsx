@@ -116,7 +116,7 @@ export function ProposalsView() {
     <div className="px-4 md:px-[26px] pt-[22px] pb-[60px]">
       <h1 className="display m-0 font-medium text-[1.875rem] tracking-wide">Proposals</h1>
       <p className="mt-1 mb-6 text-[0.7813rem]" style={{ color: "var(--text-3)" }}>
-        Discovered connections the Librarian noticed overnight — advisory, never facts until you accept.
+        The Librarian links related entries on its own. Possible duplicates wait here, because merging hides one of the two.
       </p>
 
       {proposals.isError ? (
@@ -133,7 +133,7 @@ export function ProposalsView() {
         <div className="p-14 text-center">
           <div className="display text-lg mb-1">Nothing to review.</div>
           <div className="text-xs" style={{ color: "var(--text-3)" }}>
-            The Librarian surfaces resonances as the corpus grows. Check back after it has more to connect.
+            Possible duplicates show up here when the Librarian finds them.
           </div>
         </div>
       ) : (

@@ -21,32 +21,50 @@ export type LibrarianPair = {
 };
 
 /**
- * Nightly resonance sweep: the top embedding pairs that are neither already
- * declared-linked nor already proposed. Enqueues one `librarian` judgment job
- * per pair (bounded per run). Deterministic — same pair, same job key. The
- * pairwise scan is O(n²); fine at this corpus scale (add ANN pre-filtering if it grows).
+ * Nightly resonance sweep: picks the pairs the model will judge. Candidates are each
+ * entry's few nearest others (so a cluster of near-identical entries can't use up the
+ * night), newest entries first. Skipped: pairs already linked, already decided, or
+ * already judged unrelated — unless either side was re-embedded since that verdict.
+ * Enqueues one `librarian` job per pair (bounded per run). Deterministic — same pair,
+ * same job key. The pairwise scan is O(n²); fine at this corpus scale (add ANN
+ * pre-filtering if it grows).
  */
-export async function librarianSweep(db: Db): Promise<number> {
+export async function librarianSweep(db: Db, limit: number = L.maxCandidatesPerRun): Promise<number> {
   const rows = (
     await db.execute(sql`
-      SELECT a.entity_type AS a_type, a.entity_id AS a_id,
-             b.entity_type AS b_type, b.entity_id AS b_id,
-             (1 - (a.embedding <=> b.embedding))::float4 AS sim
-      FROM embeddings a
-      JOIN embeddings b ON row(a.entity_type, a.entity_id) < row(b.entity_type, b.entity_id)
-      WHERE (1 - (a.embedding <=> b.embedding)) >= ${L.minSimilarity}
+      WITH pairs AS MATERIALIZED (
+        SELECT a.entity_type AS a_type, a.entity_id AS a_id, b.entity_type AS b_type, b.entity_id AS b_id,
+               (1 - (a.embedding <=> b.embedding))::float4 AS sim,
+               greatest(a.created_at, b.created_at) AS newest,
+               greatest(a.updated_at, b.updated_at) AS changed
+        FROM embeddings a
+        JOIN embeddings b ON row(a.entity_type, a.entity_id) < row(b.entity_type, b.entity_id)
+        WHERE (1 - (a.embedding <=> b.embedding)) >= ${L.minSimilarity}
+      ), ranked AS (
+        SELECT a_id, b_id, row_number() OVER (PARTITION BY entry ORDER BY sim DESC, a_id, b_id) AS nearness
+        FROM (SELECT a_id AS entry, a_id, b_id, sim FROM pairs
+              UNION ALL SELECT b_id, a_id, b_id, sim FROM pairs) sides
+      )
+      SELECT p.a_type, p.a_id, p.b_type, p.b_id, p.sim
+      FROM pairs p
+      WHERE (p.a_id, p.b_id) IN (SELECT a_id, b_id FROM ranked WHERE nearness <= ${L.neighborsPerEntry})
         AND NOT EXISTS (
           SELECT 1 FROM links l WHERE
-            (l.from_type=a.entity_type AND l.from_id=a.entity_id AND l.to_type=b.entity_type AND l.to_id=b.entity_id)
-            OR (l.from_type=b.entity_type AND l.from_id=b.entity_id AND l.to_type=a.entity_type AND l.to_id=a.entity_id)
+            (l.from_type=p.a_type AND l.from_id=p.a_id AND l.to_type=p.b_type AND l.to_id=p.b_id)
+            OR (l.from_type=p.b_type AND l.from_id=p.b_id AND l.to_type=p.a_type AND l.to_id=p.a_id)
         )
         AND NOT EXISTS (
-          SELECT 1 FROM proposals p WHERE
-            (p.from_type=a.entity_type AND p.from_id=a.entity_id AND p.to_type=b.entity_type AND p.to_id=b.entity_id)
-            OR (p.from_type=b.entity_type AND p.from_id=b.entity_id AND p.to_type=a.entity_type AND p.to_id=a.entity_id)
+          SELECT 1 FROM proposals d WHERE d.status <> 'rejected' AND (
+            (d.from_type=p.a_type AND d.from_id=p.a_id AND d.to_type=p.b_type AND d.to_id=p.b_id)
+            OR (d.from_type=p.b_type AND d.from_id=p.b_id AND d.to_type=p.a_type AND d.to_id=p.a_id))
         )
-      ORDER BY sim DESC
-      LIMIT ${L.maxCandidatesPerRun}`)
+        AND NOT EXISTS (
+          SELECT 1 FROM jobs j WHERE j.kind='librarian' AND j.status='done'
+            AND j.payload->>'a_id' = p.a_id::text AND j.payload->>'b_id' = p.b_id::text
+            AND j.created_at >= p.changed
+        )
+      ORDER BY p.newest DESC, p.sim DESC
+      LIMIT ${limit}`)
   ).rows as unknown as LibrarianPair[];
 
   for (const p of rows) {

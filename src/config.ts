@@ -31,7 +31,7 @@ function parseModelChain(
 export const config = {
   port: Number(process.env.PORT ?? 8787),
   host: process.env.HOST ?? "0.0.0.0",
-  version: "0.1.2",
+  version: "0.2.0",
   rateLimit: {
     max: Number(process.env.RATE_LIMIT_MAX ?? 120),
     windowMs: 60_000,
@@ -77,7 +77,13 @@ export const config = {
       dailyCapEur: Number(process.env.HOUSEKEEPER_DAILY_CAP_EUR ?? 1.0),
       // $/M tokens — verified 2026-07-04 (ai.google.dev pricing; claude-api reference).
       prices: {
+        // Short-context rates (verified 2026-08-20, developers.openai.com/api/docs/pricing).
+        // Long context is 0.40/1.80; Copal's prompt caps keep calls well below that
+        // tier, and cached input (0.02) is cheaper still — neither is modelled here.
+        "gpt-5.6-luna": { inPerM: 0.2, outPerM: 1.2 },
         "gemini-3.1-flash-lite": { inPerM: 0.25, outPerM: 1.5 },
+        // Rate for prompts up to 100K tokens (Anthropic price list as of 2026-12-10); beyond that it's 0.50/2.50, not modelled.
+        "claude-haiku-5-5": { inPerM: 0.1, outPerM: 0.5 },
         "claude-haiku-4-5": { inPerM: 1.0, outPerM: 5.0 },
         // embeddings: input-only ($0.02/M for text-embedding-3-small; verify at build).
         "text-embedding-3-small": { inPerM: 0.02, outPerM: 0 },
@@ -106,6 +112,11 @@ export const config = {
       // 0.8+); the LLM judge is the real filter, this just bounds what it looks at.
       minSimilarity: Number(process.env.LIBRARIAN_MIN_SIMILARITY ?? 0.5),
       maxCandidatesPerRun: 20, // cost bound per sweep
+      // Each entry is compared with this many nearest others. Similarity only picks
+      // what the model looks at; the model alone decides what gets connected.
+      neighborsPerEntry: 5,
+      // Automatic links an item's compiled context reads, strongest first.
+      autoLinksInContext: 5,
     },
   },
 } as const;

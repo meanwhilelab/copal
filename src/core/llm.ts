@@ -35,19 +35,29 @@ export function geminiProvider(model: string, apiKey: string): LlmProvider {
   };
 }
 
-/** Anthropic via @anthropic-ai/sdk (fallback provider). */
-export function anthropicProvider(model: string, apiKey: string): LlmProvider {
+/**
+ * Anthropic via @anthropic-ai/sdk. Claude Haiku 5.5 thinks by default and that
+ * thinking shares `max_tokens` with the answer, so the ceiling is generous (a cap,
+ * not a reservation). It also rejects non-default sampling parameters, so none are
+ * sent. A cut-off answer or a refusal (both HTTP 200) throws, so the chain fails
+ * over instead of storing a partial synthesis.
+ */
+export function anthropicProvider(model: string, apiKey: string, fetchImpl: typeof fetch = fetch): LlmProvider {
   return {
     model,
     async complete({ system, user }) {
       const { default: Anthropic } = await import("@anthropic-ai/sdk");
-      const client = new Anthropic({ apiKey });
+      const client = new Anthropic({ apiKey, fetch: fetchImpl });
       const response = await client.messages.create({
         model,
-        max_tokens: 2048,
+        max_tokens: 8000,
         system,
         messages: [{ role: "user", content: user }],
       });
+      if (response.stop_reason === "refusal") throw new Error(`anthropic ${model}: request declined`);
+      if (response.stop_reason === "max_tokens") {
+        throw new Error(`anthropic ${model}: answer truncated (raise max_tokens)`);
+      }
       const text = response.content
         .map((b) => (b.type === "text" ? b.text : ""))
         .join("");
@@ -61,16 +71,74 @@ export function anthropicProvider(model: string, apiKey: string): LlmProvider {
   };
 }
 
+/**
+ * OpenAI chat completions over raw fetch (same idiom as the embeddings client —
+ * no SDK dependency). The GPT-5.x family differs from the older chat API in two
+ * ways this must respect, both verified against the live API:
+ *   - `max_tokens` is rejected; the parameter is `max_completion_tokens`.
+ *   - `temperature` accepts only its default (1), so it is not sent at all.
+ * Reasoning tokens are billed inside `completion_tokens` and consume the
+ * completion budget, so the ceiling is generous — it is a cap, not a
+ * reservation, and truncation before any visible text is treated as a failure
+ * so the chain fails over instead of writing an empty synthesis.
+ */
+export function openaiProvider(
+  model: string,
+  apiKey: string,
+  fetchImpl: typeof fetch = fetch,
+): LlmProvider {
+  return {
+    model,
+    async complete({ system, user, json }) {
+      const res = await fetchImpl("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+          max_completion_tokens: 8000,
+          ...(json ? { response_format: { type: "json_object" } } : {}),
+        }),
+      });
+      if (!res.ok) {
+        const detail = await res.text().catch(() => "");
+        throw new Error(`openai ${res.status}: ${detail.slice(0, 200)}`);
+      }
+      const body = (await res.json()) as {
+        choices?: { message?: { content?: string | null }; finish_reason?: string }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      const choice = body.choices?.[0];
+      const text = choice?.message?.content ?? "";
+      if (!text.trim() && choice?.finish_reason === "length") {
+        // Reasoning consumed the whole budget — louder than a silent empty answer.
+        throw new Error(`openai ${model}: completion truncated before any output (raise max_completion_tokens)`);
+      }
+      return {
+        text,
+        inputTokens: body.usage?.prompt_tokens ?? 0,
+        outputTokens: body.usage?.completion_tokens ?? 0,
+        model,
+      };
+    },
+  };
+}
+
 // Provider registry: add a factory + its API-key env var here to make a provider
-// selectable anywhere in the model chain. Antonio is provider-agnostic — the
+// selectable anywhere in the model chain. Copal is provider-agnostic — the
 // chain is an ordered list of `provider:model`, tried in priority order.
 const PROVIDERS: Record<string, (model: string, apiKey: string) => LlmProvider> = {
   gemini: geminiProvider,
   anthropic: anthropicProvider,
+  openai: openaiProvider,
 };
 const API_KEY_ENV: Record<string, string> = {
   gemini: "GEMINI_API_KEY",
   anthropic: "ANTHROPIC_API_KEY",
+  openai: "OPENAI_API_KEY",
 };
 
 /** The configured model chain as concrete providers, in priority order. Skips
