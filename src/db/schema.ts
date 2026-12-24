@@ -41,7 +41,7 @@ export const workspaces = pgTable("workspaces", {
   updatedAt: updatedAt(),
 });
 
-// API consumers (hermes, claude-app, n8n, console) — NOT commercial clients.
+// API consumers (openclaw, claude-app, n8n, console) — NOT commercial clients.
 export const apiClients = pgTable("api_clients", {
   id: id(),
   name: text("name").notNull().unique(),

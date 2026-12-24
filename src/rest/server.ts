@@ -324,7 +324,7 @@ export async function buildApp(db: Db) {
   const idemKey = (req: FastifyRequest) =>
     (req.headers["idempotency-key"] as string | undefined) ?? undefined;
 
-  // Session upsert — primary caller: the Hermes on_session_finalize plugin.
+  // Session upsert — for agents that post the transcript when a conversation ends.
   app.post("/api/v1/sessions", async (req, reply) => {
     if (!requireWrite(req, reply)) return;
     const b = req.body as {

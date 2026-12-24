@@ -4,13 +4,13 @@
 
 <p align="center"><strong>A self-hosted, headless personal knowledge hub — a persistent memory layer for your LLM assistants.</strong></p>
 
-Copal is an open-source **second brain** that sits *between* your AI assistants (Claude, ChatGPT, agents like **[Hermes](https://github.com/nousresearch/hermes-agent)**, n8n) and stores everything they capture, so nothing is ever lost and any assistant can pick up where another left off. It exposes **one tool surface** — an **MCP server** (Model Context Protocol) plus a REST mirror — that *N* conversational clients read and write through. Copal itself doesn't chat; it remembers.
+Copal is an open-source **second brain** that sits *between* your AI assistants (Claude, ChatGPT, agents like **[OpenClaw](https://github.com/openclaw/openclaw)**, n8n) and stores everything they capture, so nothing is ever lost and any assistant can pick up where another left off. It exposes **one tool surface** — an **MCP server** (Model Context Protocol) plus a REST mirror — that *N* conversational clients read and write through. Copal itself doesn't chat; it remembers.
 
 > Named after **copal** — tree resin that hasn't yet fossilized into amber. Like amber, it preserves what falls into it.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE) ![TypeScript](https://img.shields.io/badge/TypeScript-Node%2022-3178c6) ![Postgres](https://img.shields.io/badge/Postgres-16%20%2B%20pgvector-336791)
 
-**Keywords:** personal knowledge management (PKM), second brain, self-hosted note-taking, LLM memory, AI agent memory, Hermes agent harness, MCP server, Model Context Protocol, knowledge graph, semantic search, vector search, embeddings, RAG, headless CMS for thoughts, Postgres, pgvector, TypeScript.
+**Keywords:** personal knowledge management (PKM), second brain, self-hosted note-taking, LLM memory, AI agent memory, OpenClaw, MCP server, Model Context Protocol, knowledge graph, semantic search, vector search, embeddings, RAG, headless CMS for thoughts, Postgres, pgvector, TypeScript.
 
 ---
 
@@ -39,7 +39,7 @@ And one promise: **nothing is ever deleted.** Entities can *sink* out of the for
 ## How it works
 
 ```
-LLM clients (Claude · ChatGPT · Hermes · n8n)
+LLM clients (Claude · ChatGPT · OpenClaw · n8n)
         │  MCP (Streamable HTTP) + REST
         ▼
    ┌──────────────────────────────┐
@@ -76,14 +76,28 @@ npm run build && npm start    # serves the API + console on :8787
 
 Open the console, paste your token, and you're in. Connect any MCP client to `/mcp` (or the REST API at `/api/v1`) with a token.
 
-## Give it a voice — Hermes is the recommended harness
+## Give it a voice — pair it with an agent
 
-Copal is deliberately headless: it remembers, but it doesn't converse. To give it a conversational front-end, pair it with an **agent harness** — and **[Hermes](https://github.com/nousresearch/hermes-agent)** is the one Copal is designed around and recommends. The pattern:
+Copal is deliberately headless: it remembers, but it doesn't converse. Any MCP-capable client can be its voice: Claude, ChatGPT, or a self-hosted agent such as **[OpenClaw](https://github.com/openclaw/openclaw)**. To connect OpenClaw, mint it a `read,write` token, set it as `COPAL_TOKEN` in OpenClaw's environment, and add this to its config:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "copal": {
+        "url": "https://your-copal-host/mcp",
+        "transport": "streamable-http",
+        "headers": { "Authorization": "Bearer ${COPAL_TOKEN}" }
+      }
+    }
+  }
+}
+```
+
+Capture works best in two layers:
 
 - during a conversation, the agent writes facts **live** through Copal's MCP tools (ideas, items, links, sessions);
-- when the conversation ends, a small **[Hermes capture plugin](ops/hermes-plugin/copal-capture)** (included) posts the full transcript to Copal as a safety net — so nothing is lost even if the model forgot to save.
-
-Any MCP-capable client works (Claude, ChatGPT, your own agents), but Hermes + Copal is the intended pairing: a capable, tool-using agent up front, a durable memory behind it.
+- when it ends, a script or plugin on the agent's side can post the full transcript to `POST /api/v1/sessions`. Sending the same `client_session_id` again updates that session, so nothing is lost even if the model forgot to save.
 
 ## Design & docs
 
