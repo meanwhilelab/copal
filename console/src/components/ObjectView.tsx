@@ -11,7 +11,7 @@ import {
   useSearch,
   useShareStatus,
   useSink,
-  useTrackLinearIssue,
+  useTrackIssue,
   useUnlink,
   useUnsink,
   useUpdateItem,
@@ -22,7 +22,7 @@ import {
   LaneCell,
   IssuesCell,
   LinkCell,
-  parseLinear,
+  parseIssue,
   PriorityCell,
   ProgressCell,
   SinkGlyph,
@@ -62,11 +62,11 @@ function LinkPicker({ obj, onDone }: { obj: ObjectDetail; onDone: () => void }) 
   const [q, setQ] = useState("");
   const results = useSearch(q);
   const link = useLink();
-  // Pasting a Linear issue URL tracks it rather than searching for it — the
+  // Pasting an issue URL tracks it rather than searching for it — the
   // issue may not exist as an object here yet, which is the whole point.
-  const track = useTrackLinearIssue();
+  const track = useTrackIssue();
   const trimmed = q.trim();
-  const issueId = obj.type === "item" ? (parseLinear(trimmed)?.id ?? null) : null;
+  const issue = obj.type === "item" ? parseIssue(trimmed) : null;
   const existing = new Set(obj.connections.map((c) => `${c.type}:${c.id}`).concat(`${obj.type}:${obj.id}`));
   return (
     <div className="rounded-[10px] border p-2 mb-3" style={{ borderColor: "var(--amber)", background: "var(--ground)" }}>
@@ -74,19 +74,19 @@ function LinkPicker({ obj, onDone }: { obj: ObjectDetail; onDone: () => void }) 
         autoFocus
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        placeholder="Search for something to connect — or paste a Linear issue URL…"
+        placeholder="Search for something to connect — or paste an issue URL…"
         className="w-full text-[0.7813rem] rounded-md px-2 py-1.5 outline-none border mb-1.5"
         style={{ background: "var(--surface)", borderColor: "var(--line)", color: "var(--text)" }}
       />
       <div className="max-h-[180px] overflow-auto flex flex-col gap-1">
-        {issueId && (
+        {issue && (
           <button
             onClick={() =>
               track.mutate(
-                { itemId: obj.id, url: trimmed },
+                { itemId: obj.id, url: trimmed, source: issue.source },
                 {
                   onSuccess: () => {
-                    toast(`Tracking ${issueId}.`);
+                    toast(`Tracking ${issue.id}.`);
                     onDone();
                   },
                   onError: (e) => toast.error(e.message),
@@ -98,7 +98,7 @@ function LinkPicker({ obj, onDone }: { obj: ObjectDetail; onDone: () => void }) 
           >
             <TypeBadge type="content" />
             <span className="flex-1 min-w-0 text-[0.75rem] truncate" style={{ color: "var(--text-2)" }}>
-              Track {issueId}
+              Track {issue.id}
             </span>
           </button>
         )}
@@ -127,7 +127,7 @@ function LinkPicker({ obj, onDone }: { obj: ObjectDetail; onDone: () => void }) 
               <span className="flex-1 min-w-0 text-[0.75rem] truncate" style={{ color: "var(--text-2)" }}>{r.title}</span>
             </button>
           ))}
-        {!issueId && trimmed.length > 1 && (results.data?.results.length ?? 0) === 0 && (
+        {!issue && trimmed.length > 1 && (results.data?.results.length ?? 0) === 0 && (
           <div className="text-[0.6875rem] text-center py-2" style={{ color: "var(--text-3)" }}>Nothing found.</div>
         )}
       </div>

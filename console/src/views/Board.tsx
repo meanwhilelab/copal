@@ -23,7 +23,7 @@ import {
   useBoard,
   useCreateItem,
   useSink,
-  useTrackLinearIssue,
+  useTrackIssue,
   useUnlink,
   useUnsink,
   useUpdateBoard,
@@ -399,20 +399,41 @@ export function ProgressCell({ item, ctx }: { item: Item; ctx: Ctx }) {
 }
 
 // Lightweight, API-free unfurl: read the issue id + slug straight from a Linear
-// URL's structure. The "right way" (live title/status/state via the Linear API)
-// is tracked in the plan — see the Linear-integration note.
+// or Shortcut URL's structure. The "right way" (live title/status/state via their
+// APIs) is tracked in the plan — see the Linear-integration note.
 const LINEAR_RE = /https?:\/\/linear\.app\/[^/\s]+\/issue\/([A-Za-z0-9]+-\d+)(?:\/([^\s]+))?/;
-export function parseLinear(note: string | null | undefined) {
-  const m = note?.match(LINEAR_RE);
-  if (!m) return null;
-  const title = m[2]
-    ? decodeURIComponent(m[2]).replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase())
-    : "";
-  return { id: m[1]!.toUpperCase(), title, url: m[0] };
+const SHORTCUT_RE = /https?:\/\/app\.shortcut\.com\/[^/\s]+\/story\/(\d+)(?![^/?#\s])(?:\/([^\s?#]+))?/;
+// A pasted slug can hold a malformed escape ("100%-done"), which decodeURIComponent throws on.
+function decodeSlug(slug: string) {
+  try {
+    return decodeURIComponent(slug);
+  } catch {
+    return slug;
+  }
 }
 
-const LinearGlyph = () => (
-  <span className="flex-none w-[13px] h-[13px] rounded-[4px]" style={{ background: "linear-gradient(135deg,#8a92e3,#5e6ad2)" }} />
+export function parseIssue(note: string | null | undefined) {
+  const linear = note?.match(LINEAR_RE);
+  const m = linear ?? note?.match(SHORTCUT_RE);
+  if (!m) return null;
+  const title = m[2]
+    ? decodeSlug(m[2]).replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase())
+    : "";
+  return linear
+    ? { source: "linear" as const, id: m[1]!.toUpperCase(), title, url: m[0] }
+    : { source: "shortcut" as const, id: `sc-${m[1]}`, title, url: m[0] };
+}
+
+const IssueGlyph = ({ url }: { url: string }) => (
+  <span
+    className="flex-none w-[13px] h-[13px] rounded-[4px]"
+    style={{
+      background:
+        parseIssue(url)?.source === "shortcut"
+          ? "linear-gradient(135deg,#58b1e4,#7c5cd6)"
+          : "linear-gradient(135deg,#8a92e3,#5e6ad2)",
+    }}
+  />
 );
 
 const PencilIcon = () => (
@@ -437,21 +458,22 @@ function hostname(u: string) {
   }
 }
 
-// The Linear issues an item tracks — any number of them, each a content object
+// The issues an item tracks — any number of them, each a content object
 // joined by a 'tracks' edge. Distinct from the Link field above, which stays a
 // single URL: this is the issue set the Librarian reads on every compile.
 export function IssuesCell({ item }: { item: Item }) {
   const issues = item.trackedIssues ?? [];
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
-  const track = useTrackLinearIssue();
+  const track = useTrackIssue();
   const unlink = useUnlink();
-  const identifier = parseLinear(draft.trim())?.id ?? null;
+  const parsed = parseIssue(draft.trim());
+  const identifier = parsed?.id ?? null;
 
   const add = () => {
-    if (!identifier) return;
+    if (!parsed) return;
     track.mutate(
-      { itemId: item.id, url: draft.trim() },
+      { itemId: item.id, url: draft.trim(), source: parsed.source },
       {
         onSuccess: () => {
           toast(`Tracking ${identifier}.`);
@@ -478,7 +500,7 @@ export function IssuesCell({ item }: { item: Item }) {
               className="flex-none inline-flex items-center gap-1 text-[0.75rem] px-1.5 py-[3px] rounded-md border no-underline"
               style={{ borderColor: "var(--line)", background: "var(--surface-2)" }}
             >
-              <LinearGlyph />
+              <IssueGlyph url={iss.url} />
               <span className="mono" style={{ color: "var(--text)" }}>{iss.identifier}</span>
             </a>
           ))}
@@ -486,7 +508,7 @@ export function IssuesCell({ item }: { item: Item }) {
         <Popover.Trigger asChild>
           {issues.length > 0 ? (
             <button
-              title="Track another Linear issue"
+              title="Track another issue"
               className="flex-none w-6 h-6 grid place-items-center rounded-md border-0 bg-transparent cursor-pointer opacity-0 group-hover/issues:opacity-100 transition-opacity"
               style={{ color: "var(--text-3)" }}
             >
@@ -507,7 +529,7 @@ export function IssuesCell({ item }: { item: Item }) {
           <input
             autoFocus
             value={draft}
-            placeholder="Paste a Linear issue URL…"
+            placeholder="Paste an issue URL…"
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") add();
@@ -562,14 +584,14 @@ export function IssuesCell({ item }: { item: Item }) {
 }
 
 // A link is a first-class field, distinct from a free-text note. It unfurls:
-// Linear URLs → issue chip (see parseLinear); any other URL → a hostname chip.
+// Linear and Shortcut URLs → issue chip (see parseIssue); any other URL → a hostname chip.
 export function LinkCell({ item, ctx }: { item: Item; ctx: Ctx }) {
   const commit = commitFor(item, ctx);
   const [draft, setDraft] = useState(item.link ?? "");
   const [open, setOpen] = useState(false);
   useEffect(() => setDraft(item.link ?? ""), [item.link]);
   const url = item.link;
-  const linear = parseLinear(url);
+  const issue = parseIssue(url);
   const save = () => {
     if (draft.trim() !== (item.link ?? "")) commit({ link: draft.trim() || null });
     setOpen(false);
@@ -587,11 +609,11 @@ export function LinkCell({ item, ctx }: { item: Item; ctx: Ctx }) {
             className="min-w-0 inline-flex items-center gap-1.5 text-[0.75rem] px-1.5 py-[3px] rounded-md border no-underline"
             style={{ borderColor: "var(--line)", background: "var(--surface-2)" }}
           >
-            {linear ? <LinearGlyph /> : <span className="flex-none" style={{ color: "var(--text-3)" }}><LinkGlyph /></span>}
-            {linear ? (
+            {issue ? <IssueGlyph url={issue.url} /> : <span className="flex-none" style={{ color: "var(--text-3)" }}><LinkGlyph /></span>}
+            {issue ? (
               <>
-                <span className="mono flex-none" style={{ color: "var(--text)" }}>{linear.id}</span>
-                {linear.title && <span className="truncate" style={{ color: "var(--text-3)" }}>{linear.title}</span>}
+                <span className="mono flex-none" style={{ color: "var(--text)" }}>{issue.id}</span>
+                {issue.title && <span className="truncate" style={{ color: "var(--text-3)" }}>{issue.title}</span>}
               </>
             ) : (
               <span className="truncate" style={{ color: "var(--text-2)" }}>{hostname(url)}</span>
@@ -622,7 +644,7 @@ export function LinkCell({ item, ctx }: { item: Item; ctx: Ctx }) {
           <input
             autoFocus
             value={draft}
-            placeholder="Paste a URL — Linear, doc, anything…"
+            placeholder="Paste a URL — issue, doc, anything…"
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") save();

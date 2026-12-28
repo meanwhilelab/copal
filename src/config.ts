@@ -104,6 +104,10 @@ export const config = {
     linear: {
       apiKey: process.env.LINEAR_API_KEY,
     },
+    // Shortcut story enrichment (optional), independent of Linear's.
+    shortcut: {
+      apiKey: process.env.SHORTCUT_API_KEY,
+    },
     // The Librarian (phase 2): nightly resonance → advisory proposals.
     librarian: {
       intervalMs: Number(process.env.LIBRARIAN_INTERVAL_MS ?? 24 * 60 * 60_000),

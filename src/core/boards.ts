@@ -183,8 +183,8 @@ async function loadLinkCounts(
 export type TrackedIssue = { contentId: string; identifier: string; title: string; url: string };
 
 /**
- * The Linear issues each item tracks — the 'tracks' edges to linear content
- * rows, in one query for the whole board. The identifier is derived from the
+ * The Linear issues and Shortcut stories each item tracks — the 'tracks' edges to
+ * their content rows, in one query for the whole board. The identifier is derived from the
  * canonical source_url rather than the title, because the title is only the
  * bare identifier until the first compile fetches the real one.
  */
@@ -195,9 +195,12 @@ export async function loadTrackedIssues(db: Db, itemIds: string[]): Promise<Map<
   const rows = (
     await db.execute(sql`
     SELECT l.from_id AS item_id, c.id AS content_id, c.title, c.source_url,
-           substring(c.source_url from '/issue/([A-Za-z][A-Za-z0-9]*-[0-9]+)') AS identifier
+           CASE c.source_type
+             WHEN 'linear' THEN substring(c.source_url from '/issue/([A-Za-z][A-Za-z0-9]*-[0-9]+)')
+             ELSE 'sc-' || substring(c.source_url from '/story/([0-9]+)')
+           END AS identifier
       FROM links l
-      JOIN contents c ON c.id = l.to_id AND c.source_type='linear' AND c.redacted_at IS NULL
+      JOIN contents c ON c.id = l.to_id AND c.source_type IN ('linear','shortcut') AND c.redacted_at IS NULL
      WHERE l.from_type='item' AND l.from_id IN (${idList}) AND l.link_type='tracks'
      ORDER BY c.created_at ASC`)
   ).rows as { item_id: string; content_id: string; title: string; source_url: string; identifier: string | null }[];

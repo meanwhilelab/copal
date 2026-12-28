@@ -9,6 +9,7 @@ import type { EmbeddingProvider } from "./embeddings.js";
 import { enqueueEmbed, enqueueItemContext, type EntityType } from "./jobs.js";
 import { AUTO_LINK_TYPE } from "./links.js";
 import { refreshLinearIssues } from "./linear-issues.js";
+import { refreshShortcutStories } from "./shortcut-stories.js";
 import { costMicros, type LlmProvider } from "./llm.js";
 import { connectPair, createProposal, rejectPair, type Pair } from "./proposals.js";
 
@@ -400,14 +401,23 @@ async function loadItemConnectionsChronological(db: Db, itemId: string): Promise
 
 const fmtDate = (d: string | null) => (d ? new Date(d).toISOString().slice(0, 10) : "unknown date");
 
-async function handleItemContext(db: Db, provider: LlmProvider, itemId: string, linearApiKey: string | null) {
+async function handleItemContext(
+  db: Db,
+  provider: LlmProvider,
+  itemId: string,
+  linearApiKey: string | null,
+  shortcutApiKey: string | null,
+) {
   const item = await db.query.items.findFirst({ where: eq(items.id, itemId) });
   if (!item) return; // gone — no-op
 
-  // Tracked Linear issues are ordinary content connections; all this does is
+  // Tracked Linear issues and Shortcut stories are ordinary content connections; all this does is
   // make sure their cached snapshots are current before we read them. Silent on
   // failure: a stale snapshot still beats no material.
-  await refreshLinearIssues(db, itemId, linearApiKey);
+  await Promise.all([
+    refreshLinearIssues(db, itemId, linearApiKey),
+    refreshShortcutStories(db, itemId, shortcutApiKey),
+  ]);
 
   const connections = await loadItemConnectionsChronological(db, itemId);
   const material = (
@@ -547,6 +557,7 @@ export async function housekeeperTick(
   provider: LlmProvider,
   embedProvider: EmbeddingProvider | null = null,
   linearApiKey: string | null = null,
+  shortcutApiKey: string | null = null,
   max = 5,
 ): Promise<number> {
   const capMicros = HK.dailyCapEur * 1_000_000;
@@ -568,7 +579,7 @@ export async function housekeeperTick(
       else if (job.kind === "content_catalogue") await handleContentCatalogue(db, provider, job.subject_id);
       else if (job.kind === "embed") await handleEmbed(db, embedProvider!, job.subject_id, job.payload);
       else if (job.kind === "librarian") await handleLibrarian(db, provider, job.subject_id, job.payload);
-      else if (job.kind === "item_context") await handleItemContext(db, provider, job.subject_id, linearApiKey);
+      else if (job.kind === "item_context") await handleItemContext(db, provider, job.subject_id, linearApiKey, shortcutApiKey);
       else throw new Error(`unknown job kind ${job.kind}`);
       await db.execute(sql`UPDATE jobs SET status='done', updated_at=now() WHERE id=${job.id}::uuid`);
     } catch (err) {

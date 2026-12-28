@@ -8,6 +8,8 @@ import { getContext } from "../src/core/context.js";
 import { saveContent } from "../src/core/contents.js";
 import { housekeeperTick, todaysCostMicros } from "../src/core/housekeeper.js";
 import { attachLinearIssue } from "../src/core/linear-issues.js";
+import { attachShortcutStory } from "../src/core/shortcut-stories.js";
+import { fakeShortcut } from "./shortcut-fake.js";
 import { saveIdea } from "../src/core/ideas.js";
 import type { LlmInput, LlmProvider } from "../src/core/llm.js";
 import { saveSession } from "../src/core/sessions.js";
@@ -273,6 +275,80 @@ describe("item_context", () => {
 
     const fresh = await db.query.items.findFirst({ where: eq(items.id, item!.id) });
     expect(fresh!.context).toBeNull();
+  });
+
+  describe("tracked Shortcut stories", () => {
+    it("feeds every tracked story to the Librarian, sub-tasks included", async () => {
+      const [item] = await db
+        .insert(items)
+        .values({
+          boardId,
+          name: `hk-item-tracked-${suffix}`,
+          status: "todo",
+          description: "Track the payments migration",
+        })
+        .returning();
+
+      const fake = fakeShortcut([
+        { id: 100, name: "Ship the payments migration", description: "Story 100 body.", subTasks: [{ id: 101, name: "Sub 101", state: 1 }] },
+        { id: 200, name: "Backfill the ledger snapshots" },
+      ]);
+      for (const id of [100, 200]) {
+        await attachShortcutStory(
+          db,
+          writer,
+          { itemId: item!.id, url: `https://app.shortcut.com/acme/story/${id}` },
+          "test-shortcut-key",
+          fake.fetchImpl,
+        );
+      }
+
+      let seen = "";
+      const provider = fakeProvider((input) => {
+        seen = input.user;
+        return "Synthesis over both tracked stories.";
+      });
+      // No key on the tick: the cached snapshots alone must carry the compile.
+      await housekeeperTick(db, provider, null, null);
+
+      expect(seen).toContain("sc-100 — Ship the payments migration");
+      expect(seen).toContain("Story 100 body.");
+      expect(seen).toContain("sc-101");
+      expect(seen).toContain("sc-200 — Backfill the ledger snapshots");
+
+      const fresh = await db.query.items.findFirst({ where: eq(items.id, item!.id) });
+      expect(fresh!.context).toBe("Synthesis over both tracked stories.");
+    });
+
+    it("still refreshes one source when the other fails", async () => {
+      const [item] = await db
+        .insert(items)
+        .values({ boardId, name: `hk-item-both-${suffix}`, status: "todo", description: "Both sources." })
+        .returning();
+      await attachLinearIssue(db, writer, { itemId: item!.id, url: "https://linear.app/acme/issue/ENG-12" }, null);
+      await attachShortcutStory(db, writer, { itemId: item!.id, url: "https://app.shortcut.com/acme/story/123" }, null);
+
+      // Linear is down, Shortcut answers: the tick goes through the global fetch.
+      const fake = fakeShortcut([{ id: 123, name: "Retries", description: "Fresh story body." }]);
+      vi.stubGlobal("fetch", (async (url: unknown, init?: RequestInit) => {
+        if (String(url).includes("linear.app")) throw new Error("network down");
+        return fake.fetchImpl(url as string, init);
+      }) as typeof fetch);
+      let seen = "";
+      const provider = fakeProvider((input) => {
+        seen = input.user;
+        return "Compiled.";
+      });
+      try {
+        await housekeeperTick(db, provider, null, "test-linear-key", "test-shortcut-key");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      expect(seen).toContain("sc-123 — Retries");
+      expect(seen).toContain("Fresh story body.");
+      expect(seen).toContain("ENG-12");
+    });
   });
 
   describe("tracked Linear issues", () => {

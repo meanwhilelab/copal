@@ -132,13 +132,13 @@ export const useLink = () => {
     onSettled: () => void qc.invalidateQueries({ queryKey: ["object"] }),
   });
 };
-/** Track a Linear issue from an item — the issue becomes a linked object whose
+/** Track a Linear issue or Shortcut story from an item — the issue becomes a linked object whose
  *  snapshot the Librarian refreshes on every context compile. */
-export const useTrackLinearIssue = () => {
+export const useTrackIssue = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (b: { itemId: string; url: string }) =>
-      api(`/items/${b.itemId}/linear`, { method: "POST", body: { url: b.url } }),
+    mutationFn: (b: { itemId: string; url: string; source: "linear" | "shortcut" }) =>
+      api(`/items/${b.itemId}/${b.source}`, { method: "POST", body: { url: b.url } }),
     // The board renders tracked issues per item, so it needs refreshing too.
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["object"] });

@@ -4,6 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import { db, pool } from "../src/db/client.js";
 import { apiClients, boards, contents, workspaces } from "../src/db/schema.js";
 import { generateToken, hashToken, type AuthedClient } from "../src/core/auth.js";
+import { redactEntity } from "../src/core/corpus.js";
 import { createItem } from "../src/core/items.js";
 import { removeLink } from "../src/core/links.js";
 import {
@@ -170,6 +171,56 @@ describe("attachLinearIssue", () => {
     await expect(
       attachLinearIssue(db, writer, { itemId: item.id, url: "https://example.com/x" }, "k", gql({})),
     ).rejects.toBeInstanceOf(NotALinearUrlError);
+  });
+});
+
+describe("redaction holds for Linear", () => {
+  const answer = (id: string, title: string) => gql({ data: { issue: issue(id, title, "secret") } });
+
+  async function tracked(id: string) {
+    const item = await createItem(db, boardId, { name: `redact-${id}` });
+    const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url(id) }, "k", answer(id, "Secret"));
+    await db.execute(sql`DELETE FROM jobs WHERE subject_id=${content.id}::uuid`);
+    return { item, id: content.id, title: content.title };
+  }
+
+  /** Answers like `inner`, after redacting the row: a redaction during the fetch. */
+  const redactsFirst = (rowId: string, inner: typeof fetch) =>
+    (async (...args: Parameters<typeof fetch>) => {
+      await redactEntity(db, "content", rowId, writer);
+      return inner(...args);
+    }) as typeof fetch;
+
+  async function expectScrubbed(rowId: string, title: string) {
+    const row = await db.query.contents.findFirst({ where: eq(contents.id, rowId) });
+    expect(row!.body).toBeNull();
+    expect(row!.title).toBe(title);
+    const jobs = await db.execute(sql`SELECT 1 FROM jobs WHERE kind='embed' AND subject_id=${rowId}::uuid`);
+    expect(jobs.rows).toHaveLength(0);
+  }
+
+  it("on attaching again", async () => {
+    const t = await tracked("ENG-60");
+    await redactEntity(db, "content", t.id, writer);
+    const { content } = await attachLinearIssue(db, writer, { itemId: t.item.id, url: url("ENG-60") }, "k", answer("ENG-60", "New"));
+    expect(content.id).toBe(t.id);
+    expect(content.body).toBeNull();
+    await expectScrubbed(t.id, t.title);
+  });
+
+  it("when it lands during a refresh fetch", async () => {
+    const t = await tracked("ENG-61");
+    const fetchImpl = redactsFirst(t.id, answer("ENG-61", "New"));
+    expect(await refreshLinearIssues(db, t.item.id, "k", fetchImpl)).toBe(0);
+    await expectScrubbed(t.id, t.title);
+  });
+
+  it("when it lands during an attach fetch", async () => {
+    const t = await tracked("ENG-62");
+    const fetchImpl = redactsFirst(t.id, answer("ENG-62", "New"));
+    const { content } = await attachLinearIssue(db, writer, { itemId: t.item.id, url: url("ENG-62") }, "k", fetchImpl);
+    expect(content.body).toBeNull();
+    await expectScrubbed(t.id, t.title);
   });
 });
 

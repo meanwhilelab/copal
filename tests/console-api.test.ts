@@ -278,6 +278,34 @@ describe("board + items", () => {
     ]);
   });
 
+  it("board items carry Shortcut stories beside Linear issues", async () => {
+    const [item] = await db
+      .insert(items)
+      .values({ boardId, name: `cnt-both-${suffix}`, status: "open" })
+      .returning();
+    const rows = await db
+      .insert(contents)
+      .values([
+        { workspaceId: wsId, title: "ENG-12", sourceType: "linear", sourceUrl: "https://linear.app/acme/issue/ENG-12", createdByClientId: writer.id },
+        { workspaceId: wsId, title: "sc-123 — Retries", sourceType: "shortcut", sourceUrl: "https://app.shortcut.com/acme/story/123", createdByClientId: writer.id },
+      ])
+      .returning();
+    await db.insert(links).values(
+      rows.map((c) => ({ fromType: "item", fromId: item!.id, toType: "content", toId: c.id, linkType: "tracks", createdByClientId: writer.id })),
+    );
+
+    const board = (await (await fetch(`${baseUrl}/api/v1/board/${boardId}`, { headers: H })).json()) as {
+      items_by_status: Record<string, { id: string; trackedIssues?: { identifier: string }[] }[]>;
+    };
+    const row = Object.values(board.items_by_status)
+      .flat()
+      .find((i) => i.id === item!.id);
+    expect(row?.trackedIssues?.map((t) => t.identifier).sort()).toEqual(["ENG-12", "sc-123"]);
+
+    await db.execute(sql`DELETE FROM links WHERE from_id = ${item!.id}::uuid`);
+    for (const c of rows) await db.execute(sql`DELETE FROM contents WHERE id = ${c.id}::uuid`);
+  });
+
   it("board items with no tracked issues carry an empty list", async () => {
     const [item] = await db
       .insert(items)

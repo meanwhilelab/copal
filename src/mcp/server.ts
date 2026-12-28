@@ -10,6 +10,8 @@ import { promoteIdea, saveIdea, touchIdea } from "../core/ideas.js";
 import { withIdempotency } from "../core/idempotency.js";
 import { createItem, updateItem, VersionConflictError, BoardSetValidationError } from "../core/items.js";
 import { attachLinearIssue } from "../core/linear-issues.js";
+import { attachShortcutStory } from "../core/shortcut-stories.js";
+import { isIssueSourceOffered } from "../core/tracked-issues.js";
 import { linkItems, sinkEntity, type EntityType } from "../core/links.js";
 import { getObject, type ObjectType } from "../core/objects.js";
 import { embeddingProviderFromEnv } from "../core/embeddings.js";
@@ -326,28 +328,55 @@ export function buildMcpServer(db: Db, client: AuthedClient): McpServer {
     ),
   );
 
-  server.registerTool(
-    "link_linear_issue",
-    {
-      description:
-        "Track a Linear issue from a board item. Any number of issues per item; each becomes a linked object whose " +
-        "sub-issue tree is folded into the item's compiled context and refreshed automatically. Idempotent — " +
-        "tracking the same issue twice returns the existing object and edge." +
-        CONTRACT,
-      inputSchema: {
-        item_id: z.string().uuid(),
-        url: z.string().min(1),
+  if (isIssueSourceOffered("linear")) {
+    server.registerTool(
+      "link_linear_issue",
+      {
+        description:
+          "Track a Linear issue from a board item. Any number of issues per item; each becomes a linked object whose " +
+          "sub-issue tree is folded into the item's compiled context and refreshed automatically. Idempotent — " +
+          "tracking the same issue twice returns the existing object and edge." +
+          CONTRACT,
+        inputSchema: {
+          item_id: z.string().uuid(),
+          url: z.string().min(1),
+        },
       },
-    },
-    guarded(true, (args) =>
-      attachLinearIssue(
-        db,
-        client,
-        { itemId: args.item_id as string, url: args.url as string },
-        config.capture.linear.apiKey ?? null,
+      guarded(true, (args) =>
+        attachLinearIssue(
+          db,
+          client,
+          { itemId: args.item_id as string, url: args.url as string },
+          config.capture.linear.apiKey ?? null,
+        ),
       ),
-    ),
-  );
+    );
+  }
+
+  if (isIssueSourceOffered("shortcut")) {
+    server.registerTool(
+      "link_shortcut_story",
+      {
+        description:
+          "Track a Shortcut story from a board item. Any number of stories per item; each becomes a linked object whose " +
+          "status, description and sub-tasks are folded into the item's compiled context and refreshed automatically. " +
+          "Idempotent — tracking the same story twice returns the existing object and edge." +
+          CONTRACT,
+        inputSchema: {
+          item_id: z.string().uuid(),
+          url: z.string().min(1),
+        },
+      },
+      guarded(true, (args) =>
+        attachShortcutStory(
+          db,
+          client,
+          { itemId: args.item_id as string, url: args.url as string },
+          config.capture.shortcut.apiKey ?? null,
+        ),
+      ),
+    );
+  }
 
   server.registerTool(
     "sink_item",
