@@ -75,8 +75,9 @@ The boundary that keeps the partnership safe: **the agent makes Copal eloquent; 
 
 - **board** — belongs to a workspace. Has configurable **status set** and **lane set** (labels + colors). Typically one initiatives board per workspace or domain; grouping in the UI is by status.
 - **item (initiative)** — a work-entity (feature, supplier deal, campaign), *not* a task. Fixed column set, from the real board in use today: name, lane, priority, status, progress, due date, note — plus `extra JSONB` as the escape hatch for future column needs (no migration required to experiment).
-- Attachments = content linked to the item. "Connected to" = link table. External ref IDs (Todoist/Linear/Gmail) stored inert on items/projects until phase 3.
-- Day-to-day tasks stay in Todoist; engineering tickets stay in Linear. The spine tracks initiatives; phase 3 joins execution detail into the launchpad via refs.
+- Attachments = content linked to the item. "Connected to" = link table. External ref IDs (Todoist/Linear/Shortcut/Gmail) stored inert on items/projects until phase 3.
+- Day-to-day tasks stay in Todoist; engineering tickets stay in Linear or Shortcut. The spine tracks initiatives; phase 3 joins execution detail into the launchpad via refs.
+- Linear and Shortcut are both supported issue sources. Shortcut was added beside Linear, not in place of it; changes to issue tracking must keep both working and tested.
 
 ## The fluid layer (thinking)
 
@@ -129,7 +130,7 @@ The spine is the foundation — links need anchors — so its *schema* lands fir
 6. **Console v2 — trust & repair**: browse/fix ideas, sessions, content, links; global search.
 7. **Ops hardening** — pg_dump offsite cron, README, backup restore drill. The drill is pinned to the data, not the build order: first successful restore within the first month of real captures, then recurring — a backup that has never been restored is a hypothesis, not a backup.
 
-**Out (explicitly):** pgvector / discovered links (phase 2 headline) · launchpad view (fast-follow, designed from real captured data) · Copal-hosted chat (phase 2+, borrowed harness) · dumb-channel adapters (n8n, phase 2) · Todoist/Linear/Gmail integration (phase 3; refs stored inert) · custom column engine (JSONB escape hatch until proven need) · multiple board views, automations, multi-user — not for now.
+**Out (explicitly):** pgvector / discovered links (phase 2 headline) · launchpad view (fast-follow, designed from real captured data) · Copal-hosted chat (phase 2+, borrowed harness) · dumb-channel adapters (n8n, phase 2) · Todoist/Linear/Shortcut/Gmail integration (phase 3; refs stored inert) · custom column engine (JSONB escape hatch until proven need) · multiple board views, automations, multi-user — not for now.
 
 ## Deferred to implementation plan
 

@@ -33,6 +33,12 @@ Edit `.env`. The essentials:
 - `OPENAI_API_KEY=…` — enables semantic search + resonance (embeddings). Optional.
 - `LINEAR_API_KEY=…` — lets a board item track any number of Linear issues, each
   refreshed with its sub-issue tree on every item context compile. Optional.
+- `SHORTCUT_API_KEY=…` — the same for Shortcut stories and their sub-tasks. Optional.
+  One key means one Shortcut workspace.
+  Which issue sources an instance offers follows the two keys: a source's MCP tool
+  and REST route are offered when its key is set, or when neither key is set
+  (reference-only tracking). With only `SHORTCUT_API_KEY` the instance is
+  Shortcut-only; already-tracked issues stay readable either way.
 - `HOUSEKEEPER_DAILY_CAP_EUR` — a hard daily spend cap for AI calls (default 1.0).
 
 `.env` never leaves your machine — it is gitignored.

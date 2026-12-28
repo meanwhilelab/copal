@@ -38,6 +38,8 @@ import {
   type ItemPatch,
 } from "../core/items.js";
 import { attachLinearIssue, NotALinearUrlError } from "../core/linear-issues.js";
+import { attachShortcutStory, NotAShortcutUrlError } from "../core/shortcut-stories.js";
+import { isIssueSourceOffered } from "../core/tracked-issues.js";
 import { linkItems, removeLink, sinkEntity, unsinkEntity, type EntityType } from "../core/links.js";
 import { getObject, type ObjectType } from "../core/objects.js";
 import { acceptProposal, dismissProposal, listProposals } from "../core/proposals.js";
@@ -215,6 +217,7 @@ export async function buildApp(db: Db) {
     if (err instanceof BoardSetValidationError) return reply.code(422).send({ error: err.message });
     if (err instanceof BoardSetGuardError) return reply.code(400).send({ error: err.message });
     if (err instanceof NotALinearUrlError) return reply.code(400).send({ error: err.message });
+    if (err instanceof NotAShortcutUrlError) return reply.code(400).send({ error: err.message });
     if ((err as { statusCode?: number }).statusCode === 429) {
       return reply.code(429).send({ error: "rate limit exceeded" });
     }
@@ -542,10 +545,21 @@ export async function buildApp(db: Db) {
   // Detach with POST /api/v1/unlink (item ↔ content).
   app.post("/api/v1/items/:id/linear", async (req, reply) => {
     if (!requireWrite(req, reply)) return;
+    if (!isIssueSourceOffered("linear")) return reply.code(400).send({ error: "Linear is not configured on this server" });
     const { id } = req.params as { id: string };
     const b = req.body as { url?: string };
     if (!b?.url) return reply.code(400).send({ error: "url is required" });
     return attachLinearIssue(db, req.apiClient!, { itemId: id, url: b.url }, config.capture.linear.apiKey ?? null);
+  });
+
+  // The same for a Shortcut story.
+  app.post("/api/v1/items/:id/shortcut", async (req, reply) => {
+    if (!requireWrite(req, reply)) return;
+    if (!isIssueSourceOffered("shortcut")) return reply.code(400).send({ error: "Shortcut is not configured on this server" });
+    const { id } = req.params as { id: string };
+    const b = req.body as { url?: string };
+    if (!b?.url) return reply.code(400).send({ error: "url is required" });
+    return attachShortcutStory(db, req.apiClient!, { itemId: id, url: b.url }, config.capture.shortcut.apiKey ?? null);
   });
 
   app.post("/api/v1/sink", async (req, reply) => {

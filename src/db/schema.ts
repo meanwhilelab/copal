@@ -154,6 +154,11 @@ export const contents = pgTable(
     uniqueIndex("contents_linear_ref_uq")
       .on(t.workspaceId, t.sourceUrl)
       .where(sql`source_type = 'linear'`),
+    // Likewise for Shortcut, but keyed on the story id: the URL's workspace slug
+    // can be renamed (core/shortcut-stories.ts).
+    uniqueIndex("contents_shortcut_ref_uq")
+      .on(t.workspaceId, sql`(substring(source_url from '/story/([0-9]+)'))`)
+      .where(sql`source_type = 'shortcut'`),
   ],
 );
 

@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "contents_shortcut_ref_uq" ON "contents" USING btree ("workspace_id",(substring(source_url from '/story/([0-9]+)'))) WHERE source_type = 'shortcut';

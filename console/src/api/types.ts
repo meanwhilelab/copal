@@ -28,7 +28,7 @@ export type Item = {
   trackedIssues?: TrackedIssue[];
 };
 
-/** A Linear issue an item tracks — a content object joined by a 'tracks' edge. */
+/** A Linear issue or Shortcut story an item tracks — a content object joined by a 'tracks' edge. */
 export type TrackedIssue = {
   contentId: string;
   identifier: string;

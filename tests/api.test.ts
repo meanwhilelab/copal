@@ -248,3 +248,69 @@ describe("POST /api/v1/items/:id/linear", () => {
     expect(res.statusCode).toBe(400);
   });
 });
+
+describe("POST /api/v1/items/:id/shortcut", () => {
+  let shortcutBoardId: string;
+  const storyId = 1_000_000 + Math.floor(Math.random() * 1_000_000_000);
+
+  beforeAll(async () => {
+    const ws = await db.query.workspaces.findFirst({ where: eq(workspaces.slug, "personal") });
+    const [b] = await db
+      .insert(boards)
+      .values({
+        workspaceId: ws!.id,
+        name: `api-shortcut-${suffix}`,
+        statusSet: [{ key: "todo", label: "Todo" }],
+        laneSet: [],
+      })
+      .returning();
+    shortcutBoardId = b!.id;
+  });
+
+  afterAll(async () => {
+    await db.execute(sql`DELETE FROM links WHERE from_id IN (SELECT id FROM items WHERE board_id=${shortcutBoardId}::uuid)`);
+    await db.execute(sql`DELETE FROM jobs WHERE subject_id IN (SELECT id FROM items WHERE board_id=${shortcutBoardId}::uuid)`);
+    await db.execute(sql`DELETE FROM jobs WHERE subject_id IN (SELECT id FROM contents WHERE source_url LIKE ${'%/story/' + storyId})`);
+    await db.execute(sql`DELETE FROM contents WHERE source_url LIKE ${'%/story/' + storyId}`);
+    await db.execute(sql`DELETE FROM items WHERE board_id=${shortcutBoardId}::uuid`);
+    await db.execute(sql`DELETE FROM boards WHERE id=${shortcutBoardId}::uuid`);
+  });
+
+  it("tracks the story and returns the content and link", async () => {
+    const item = await createItem(db, shortcutBoardId, { name: "rest-shortcut" });
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/v1/items/${item.id}/shortcut`,
+      headers: { authorization: `Bearer ${validToken}` },
+      payload: { url: `https://app.shortcut.com/acme/story/${storyId}/some-slug` },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.content.sourceType).toBe("shortcut");
+    expect(body.content.sourceUrl).toBe(`https://app.shortcut.com/acme/story/${storyId}`);
+    expect(body.link.linkType).toBe("tracks");
+  });
+
+  it("rejects a non-Shortcut URL with 400", async () => {
+    const item = await createItem(db, shortcutBoardId, { name: "rest-shortcut-bad" });
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/v1/items/${item.id}/shortcut`,
+      headers: { authorization: `Bearer ${validToken}` },
+      payload: { url: "https://example.com/nope" },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("requires a url", async () => {
+    const item = await createItem(db, shortcutBoardId, { name: "rest-shortcut-nourl" });
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/v1/items/${item.id}/shortcut`,
+      headers: { authorization: `Bearer ${validToken}` },
+      payload: {},
+    });
+    expect(res.statusCode).toBe(400);
+  });
+});
