@@ -108,6 +108,12 @@ export const config = {
     shortcut: {
       apiKey: process.env.SHORTCUT_API_KEY,
     },
+    // Daily refresh of every tracked issue; runs only with a source key set.
+    issueSweep: {
+      intervalMs: 24 * 60 * 60_000,
+      // Between issues: Shortcut allows 200 requests/min, a story takes up to 3, and other paths share the key.
+      pauseMs: 1000,
+    },
     // The Librarian (phase 2): nightly resonance → advisory proposals.
     librarian: {
       intervalMs: Number(process.env.LIBRARIAN_INTERVAL_MS ?? 24 * 60 * 60_000),

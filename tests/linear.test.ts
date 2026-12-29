@@ -163,12 +163,14 @@ describe("renderLinearIssueTree", () => {
     ...over,
   });
 
-  it("leads with the root description", () => {
-    expect(renderLinearIssueTree(tree())).toBe("Parent description.");
+  const status = "Status: In Progress · updated 2026-08-01";
+
+  it("leads with the root status and description", () => {
+    expect(renderLinearIssueTree(tree())).toBe(`${status}\nParent description.`);
   });
 
   it("says so when the root has no description", () => {
-    expect(renderLinearIssueTree({ ...tree(), description: null } as never)).toBe("(no description)");
+    expect(renderLinearIssueTree({ ...tree(), description: null } as never)).toBe(`${status}\n(no description)`);
   });
 
   it("renders each descendant with identifier, title, state and date", () => {
@@ -194,7 +196,7 @@ describe("renderLinearIssueTree", () => {
 
   it("caps the root description at 2000 chars", () => {
     const out = renderLinearIssueTree({ ...tree(), description: "y".repeat(3000) } as never);
-    expect(out).toBe("y".repeat(2000));
+    expect(out).toBe(`${status}\n${"y".repeat(2000)}`);
   });
 
   it("stops at the node cap and says how many were dropped", () => {

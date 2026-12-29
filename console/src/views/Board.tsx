@@ -56,7 +56,7 @@ const priColor = (p: string | null) =>
   p === "alta" ? "var(--pri-alta)" : p === "bassa" ? "var(--pri-bassa)" : "var(--pri-media)";
 
 const GRID =
-  "minmax(200px,1.4fr) 140px 104px 88px 120px minmax(140px,1fr) minmax(130px,0.9fr) minmax(180px,1.6fr) 96px";
+  "minmax(200px,1.4fr) 140px 104px 88px 120px minmax(110px,0.8fr) minmax(210px,1.1fr) minmax(130px,1.4fr) 96px";
 
 export type Ctx = {
   laneMap: Map<string, SetEntry>;
@@ -461,8 +461,10 @@ function hostname(u: string) {
 // The issues an item tracks — any number of them, each a content object
 // joined by a 'tracks' edge. Distinct from the Link field above, which stays a
 // single URL: this is the issue set the Librarian reads on every compile.
-export function IssuesCell({ item }: { item: Item }) {
+export function IssuesCell({ item, full = false }: { item: Item; full?: boolean }) {
   const issues = item.trackedIssues ?? [];
+  // A board row has room for one chip; the popover lists the rest. The item page (full) shows all.
+  const shown = full ? issues : issues.slice(0, 1);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const track = useTrackIssue();
@@ -488,28 +490,41 @@ export function IssuesCell({ item }: { item: Item }) {
   return (
     <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (o) setDraft(""); }}>
       <div className="group/issues flex items-center gap-1 pr-2 min-w-0 w-full">
-        <div className="flex items-center gap-1 min-w-0 overflow-hidden">
-          {issues.map((iss) => (
+        <div className={`flex items-center gap-1 min-w-0 ${full ? "flex-wrap" : "overflow-hidden"}`}>
+          {shown.map((iss) => (
             <a
               key={iss.contentId}
               href={iss.url}
               target="_blank"
               rel="noreferrer"
               onClick={(e) => e.stopPropagation()}
-              title={iss.title}
-              className="flex-none inline-flex items-center gap-1 text-[0.75rem] px-1.5 py-[3px] rounded-md border no-underline"
+              title={iss.status ? `${iss.title} · ${iss.status}` : iss.title}
+              className="min-w-0 inline-flex items-center gap-1 text-[0.75rem] px-1.5 py-[3px] rounded-md border no-underline"
               style={{ borderColor: "var(--line)", background: "var(--surface-2)" }}
             >
               <IssueGlyph url={iss.url} />
-              <span className="mono" style={{ color: "var(--text)" }}>{iss.identifier}</span>
+              <span className={`min-w-0 ${full ? "break-words" : "truncate"}`}>
+                <span className="mono" style={{ color: "var(--text)" }}>{iss.identifier}</span>
+                {iss.status && <span style={{ color: "var(--text-2)" }}> · {iss.status}</span>}
+              </span>
             </a>
           ))}
         </div>
         <Popover.Trigger asChild>
-          {issues.length > 0 ? (
+          {issues.length > shown.length ? (
+            <button
+              title={`+${issues.length - shown.length} more: show all ${issues.length} issues or track another`}
+              aria-label={`+${issues.length - shown.length} more: show all ${issues.length} issues or track another`}
+              className="flex-none text-[0.75rem] px-1.5 py-[3px] rounded-md border cursor-pointer bg-transparent"
+              style={{ borderColor: "var(--line)", color: "var(--text-2)" }}
+            >
+              +{issues.length - shown.length}
+            </button>
+          ) : issues.length > 0 ? (
             <button
               title="Track another issue"
-              className="flex-none w-6 h-6 grid place-items-center rounded-md border-0 bg-transparent cursor-pointer opacity-0 group-hover/issues:opacity-100 transition-opacity"
+              aria-label="Track another issue"
+              className="flex-none w-6 h-6 grid place-items-center rounded-md border-0 bg-transparent cursor-pointer opacity-0 group-hover/issues:opacity-100 focus-visible:opacity-100 transition-opacity"
               style={{ color: "var(--text-3)" }}
             >
               ＋
@@ -546,8 +561,14 @@ export function IssuesCell({ item }: { item: Item }) {
                   <span className="flex-1 min-w-0 truncate text-[0.7188rem]" style={{ color: "var(--text-3)" }}>
                     {iss.title.replace(new RegExp(`^${iss.identifier}\\s*—\\s*`), "")}
                   </span>
+                  {iss.status && (
+                    <span title={iss.status} className="flex-none max-w-[7rem] truncate text-[0.7188rem]" style={{ color: "var(--text-2)" }}>
+                      {iss.status}
+                    </span>
+                  )}
                   <button
                     title="Stop tracking this issue"
+                    aria-label={`Stop tracking ${iss.identifier}`}
                     onClick={() =>
                       unlink.mutate(
                         { a_type: "item", a_id: item.id, b_type: "content", b_id: iss.contentId },
@@ -563,9 +584,9 @@ export function IssuesCell({ item }: { item: Item }) {
               ))}
             </div>
           )}
-          <div className="flex items-center">
+          <div className="flex items-center gap-2">
             <span className="text-[0.6563rem]" style={{ color: "var(--text-3)" }}>
-              Read live on every context compile.
+              With an API key set, refreshed daily and on every context compile.
             </span>
             <div className="flex-1" />
             <button

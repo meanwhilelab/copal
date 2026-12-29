@@ -133,7 +133,7 @@ export const useLink = () => {
   });
 };
 /** Track a Linear issue or Shortcut story from an item — the issue becomes a linked object whose
- *  snapshot the Librarian refreshes on every context compile. */
+ *  snapshot is refreshed daily and on every context compile. */
 export const useTrackIssue = () => {
   const qc = useQueryClient();
   return useMutation({

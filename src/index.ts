@@ -1,6 +1,7 @@
 import { config } from "./config.js";
 import { embeddingProviderFromEnv } from "./core/embeddings.js";
 import { housekeeperTick } from "./core/housekeeper.js";
+import { startIssueSweep } from "./core/issue-sweep.js";
 import { librarianSweep } from "./core/librarian.js";
 import { providerFromEnv } from "./core/llm.js";
 import { recordTick } from "./core/vitals.js";
@@ -23,6 +24,14 @@ const sweep = async () => {
 };
 void sweep();
 setInterval(sweep, config.capture.session.sweepIntervalMs).unref();
+
+// Tracked issues: a daily re-fetch, so a status change arrives (and rebuilds
+// contexts) without anyone touching the item.
+startIssueSweep(
+  db,
+  { linear: config.capture.linear.apiKey || null, shortcut: config.capture.shortcut.apiKey || null },
+  app.log,
+);
 
 // Housekeeper: Copal core's single AI worker — one completion per queued job,
 // no harness, no loop, no tools. Absent API key = jobs queue up harmlessly.

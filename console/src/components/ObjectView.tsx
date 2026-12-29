@@ -361,7 +361,7 @@ function ShareButton({ itemId }: { itemId: string }) {
 function PropChip({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div
-      className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-full border"
+      className="inline-flex items-center gap-1.5 pl-2 pr-1.5 py-1 rounded-2xl border"
       style={{ borderColor: "var(--line)", background: "var(--surface)" }}
     >
       <span className="kicker">{label}</span>
@@ -453,8 +453,8 @@ function ItemProperties({ d }: { d: ObjectDetail }) {
         </div>
       </PropChip>
       <PropChip label="Issues">
-        <div className="max-w-[260px]">
-          <IssuesCell item={item} />
+        <div className="min-w-0 max-w-[560px]">
+          <IssuesCell item={item} full />
         </div>
       </PropChip>
     </div>

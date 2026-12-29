@@ -21,7 +21,7 @@ export class NotAShortcutUrlError extends Error {
   }
 }
 
-const shortcut: IssueSource = {
+export const shortcutSource: IssueSource = {
   sourceType: "shortcut",
   parse(url) {
     const canonical = canonicalShortcutUrl(url);
@@ -46,7 +46,7 @@ export const attachShortcutStory = (
   input: { itemId: string; url: string },
   apiKey: string | null,
   fetchImpl: typeof fetch = fetch,
-) => attachTrackedIssue(db, client, shortcut, input, apiKey, fetchImpl);
+) => attachTrackedIssue(db, client, shortcutSource, input, apiKey, fetchImpl);
 
 export const refreshShortcutStories = (db: Db, itemId: string, apiKey: string | null, fetchImpl: typeof fetch = fetch) =>
-  refreshTrackedIssues(db, itemId, shortcut, apiKey, fetchImpl);
+  refreshTrackedIssues(db, itemId, shortcutSource, apiKey, fetchImpl);

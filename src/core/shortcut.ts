@@ -3,6 +3,8 @@
 // the text stored on its `content` row (see core/shortcut-stories.ts). Nothing
 // here throws: a failed fetch only leaves the last good snapshot in place.
 
+import { statusLine } from "./issue-status.js";
+
 const API_BASE = "https://api.app.shortcut.com/api/v3";
 const STORY_PATH_RE = /^\/([^/]+)\/story\/(\d+)(?:\/.*)?$/;
 const WORKFLOW_TTL_MS = 10 * 60_000;
@@ -139,7 +141,7 @@ export function renderShortcutStory(story: ShortcutStory): string {
   const omitted = story.subTasks.length - shown.length;
   if (omitted > 0) lines.push(`… ${omitted} further sub-tasks not shown`);
   const body = [
-    `Status: ${story.state}${updated(story.updatedAt)}`,
+    statusLine(story.state, story.updatedAt),
     story.description?.trim() ? story.description.slice(0, STORY_DESC_CAP) : "(no description)",
     ...lines,
   ].join("\n");

@@ -32,7 +32,8 @@ Edit `.env`. The essentials:
     is set.
 - `OPENAI_API_KEY=…` — enables semantic search + resonance (embeddings). Optional.
 - `LINEAR_API_KEY=…` — lets a board item track any number of Linear issues, each
-  refreshed with its sub-issue tree on every item context compile. Optional.
+  refreshed with its sub-issue tree once a day (and at server start) and on every
+  item context compile; a status change rebuilds the context. Optional.
 - `SHORTCUT_API_KEY=…` — the same for Shortcut stories and their sub-tasks. Optional.
   One key means one Shortcut workspace.
   Which issue sources an instance offers follows the two keys: a source's MCP tool

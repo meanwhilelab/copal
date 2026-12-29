@@ -4,6 +4,7 @@ import { boards, items, workspaces } from "../db/schema.js";
 import { recordEvent } from "./audit.js";
 import type { AuthedClient } from "./auth.js";
 import { NotFoundError } from "./errors.js";
+import { parseStatus } from "./issue-status.js";
 
 /** Default sets for new boards — design-palette colors; editable per board later. */
 export const DEFAULT_STATUS_SET = [
@@ -180,7 +181,13 @@ async function loadLinkCounts(
   return counts;
 }
 
-export type TrackedIssue = { contentId: string; identifier: string; title: string; url: string };
+export type TrackedIssue = {
+  contentId: string;
+  identifier: string;
+  title: string;
+  url: string;
+  status: string | null;
+};
 
 /**
  * The Linear issues and Shortcut stories each item tracks — the 'tracks' edges to
@@ -195,6 +202,7 @@ export async function loadTrackedIssues(db: Db, itemIds: string[]): Promise<Map<
   const rows = (
     await db.execute(sql`
     SELECT l.from_id AS item_id, c.id AS content_id, c.title, c.source_url,
+           split_part(c.body, E'\\n', 1) AS first_line,
            CASE c.source_type
              WHEN 'linear' THEN substring(c.source_url from '/issue/([A-Za-z][A-Za-z0-9]*-[0-9]+)')
              ELSE 'sc-' || substring(c.source_url from '/story/([0-9]+)')
@@ -203,7 +211,14 @@ export async function loadTrackedIssues(db: Db, itemIds: string[]): Promise<Map<
       JOIN contents c ON c.id = l.to_id AND c.source_type IN ('linear','shortcut') AND c.redacted_at IS NULL
      WHERE l.from_type='item' AND l.from_id IN (${idList}) AND l.link_type='tracks'
      ORDER BY c.created_at ASC`)
-  ).rows as { item_id: string; content_id: string; title: string; source_url: string; identifier: string | null }[];
+  ).rows as {
+    item_id: string;
+    content_id: string;
+    title: string;
+    source_url: string;
+    first_line: string | null;
+    identifier: string | null;
+  }[];
   for (const r of rows) {
     const list = tracked.get(r.item_id) ?? [];
     list.push({
@@ -211,6 +226,7 @@ export async function loadTrackedIssues(db: Db, itemIds: string[]): Promise<Map<
       identifier: r.identifier ?? r.title,
       title: r.title,
       url: r.source_url,
+      status: parseStatus(r.first_line),
     });
     tracked.set(r.item_id, list);
   }
@@ -244,6 +260,30 @@ export async function getBoard(db: Db, boardId: string, includeSunk = false) {
   const grouped: Record<string, typeof withCounts> = {};
   for (const it of withCounts) (grouped[it.status] ??= []).push(it);
   return { board, items_by_status: grouped };
+}
+
+/** getBoard without the long texts, which made a real board unreadable for an agent. */
+export function compactBoard({ board, items_by_status }: Awaited<ReturnType<typeof getBoard>>) {
+  return {
+    board,
+    items_by_status: Object.fromEntries(
+      Object.entries(items_by_status).map(([status, list]) => [
+        status,
+        list.map((it) => ({
+          id: it.id,
+          name: it.name,
+          lane: it.lane,
+          priority: it.priority,
+          progress: it.progress,
+          dueDate: it.dueDate,
+          link: it.link,
+          version: it.version,
+          updatedAt: it.updatedAt,
+          trackedIssues: it.trackedIssues.map((t) => ({ identifier: t.identifier, status: t.status })),
+        })),
+      ]),
+    ),
+  };
 }
 
 export type BoardSummary = {
