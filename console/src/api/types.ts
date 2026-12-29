@@ -34,6 +34,7 @@ export type TrackedIssue = {
   identifier: string;
   title: string;
   url: string;
+  status: string | null;
 };
 
 export type BoardDetail = {

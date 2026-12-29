@@ -17,7 +17,7 @@ export class NotALinearUrlError extends Error {
   }
 }
 
-const linear: IssueSource = {
+export const linearSource: IssueSource = {
   sourceType: "linear",
   parse(url) {
     const canonical = canonicalLinearUrl(url);
@@ -40,7 +40,7 @@ export const attachLinearIssue = (
   input: { itemId: string; url: string },
   apiKey: string | null,
   fetchImpl: typeof fetch = fetch,
-) => attachTrackedIssue(db, client, linear, input, apiKey, fetchImpl);
+) => attachTrackedIssue(db, client, linearSource, input, apiKey, fetchImpl);
 
 export const refreshLinearIssues = (db: Db, itemId: string, apiKey: string | null, fetchImpl: typeof fetch = fetch) =>
-  refreshTrackedIssues(db, itemId, linear, apiKey, fetchImpl);
+  refreshTrackedIssues(db, itemId, linearSource, apiKey, fetchImpl);

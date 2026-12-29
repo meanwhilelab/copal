@@ -3,17 +3,19 @@
 // A tracked issue is a `content` row joined to an item by a 'tracks' edge, so any
 // number of them can hang off one item and each is searchable, embeddable and
 // visible in Connections like everything else. The row is a cache: attach fills
-// it, every item_context compile refreshes it, and a failed fetch always leaves
-// the last good snapshot in place rather than blanking it.
+// it, every item_context compile and a daily sweep (core/issue-sweep.ts) refresh
+// it, and a failed fetch always leaves the last good snapshot in place rather
+// than blanking it.
 
 import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 import { config } from "../config.js";
 import type { Db } from "../db/client.js";
-import { boards, contents, items } from "../db/schema.js";
+import { boards, contents, items, links } from "../db/schema.js";
 import { recordEvent } from "./audit.js";
 import type { AuthedClient } from "./auth.js";
 import { NotFoundError } from "./errors.js";
-import { enqueueEmbed } from "./jobs.js";
+import { parseStatus } from "./issue-status.js";
+import { enqueueEmbed, enqueueItemContext } from "./jobs.js";
 import { linkItems } from "./links.js";
 
 export type IssueSourceType = "linear" | "shortcut";
@@ -109,13 +111,9 @@ export async function attachTrackedIssue(
     }))!;
     // Redaction is permanent: a redacted row is never written again.
     if (!snap || existing.redactedAt) return existing;
-    const [updated] = await tx
-      .update(contents)
-      .set({ title: snap.title, body: snap.body, sourceUrl, updatedAt: new Date() })
-      .where(and(eq(contents.id, existing.id), isNull(contents.redactedAt)))
-      .returning();
-    // No row: redacted since the read above.
-    return updated ?? (await tx.query.contents.findFirst({ where: eq(contents.id, existing.id) }))!;
+    const written = await writeSnapshot(tx as unknown as Db, existing.id, { ...snap, url: sourceUrl });
+    // Not written: redacted since the read above.
+    return written?.row ?? (await tx.query.contents.findFirst({ where: eq(contents.id, existing.id) }))!;
   });
 
   // No content_catalogue job: a catalogue summary would shadow this body in
@@ -139,7 +137,65 @@ export async function attachTrackedIssue(
   return { content, link };
 }
 
-type TrackedRow = { id: string; source_url: string; title: string; body: string | null };
+/**
+ * The one write path for a fetched snapshot onto an existing row. When the
+ * status moved, every item tracking the issue gets a rebuild (except
+ * `compilingItemId`, which is reading it now), in the same transaction as the
+ * row. Null when the row is redacted.
+ */
+async function writeSnapshot(db: Db, contentId: string, snap: Snapshot, compilingItemId?: string) {
+  return db.transaction(async (tx) => {
+    const [old] = await tx
+      .select()
+      .from(contents)
+      .where(and(eq(contents.id, contentId), isNull(contents.redactedAt)))
+      .for("update");
+    if (!old) return null;
+    const [row] = await tx
+      .update(contents)
+      .set({ title: snap.title, body: snap.body, sourceUrl: snap.url, updatedAt: new Date() })
+      // Second guard behind the lock above: redacted text must never come back.
+      .where(and(eq(contents.id, contentId), isNull(contents.redactedAt)))
+      .returning();
+    if (!row) return null;
+
+    // Status only: a render that is not byte-stable would make two items sharing an issue re-enqueue each other.
+    const statusChanged = parseStatus(old.body) !== parseStatus(snap.body);
+    if (statusChanged) {
+      const trackers = await tx
+        .select({ itemId: links.fromId })
+        .from(links)
+        .where(and(eq(links.fromType, "item"), eq(links.toType, "content"), eq(links.toId, contentId), eq(links.linkType, TRACKS_LINK_TYPE)))
+        // One order for snapshot writers (links.ts and proposals.ts enqueue in their own order):
+        // two issues sharing items would otherwise deadlock on jobs_pending_uq.
+        .orderBy(links.fromId);
+      for (const { itemId } of trackers) {
+        if (itemId !== compilingItemId) await enqueueItemContext(tx as unknown as Db, itemId);
+      }
+    }
+    // Re-embed only when the text actually moved; queued with the row so a crash cannot leave search stale.
+    if (snap.title !== old.title || snap.body !== old.body) await enqueueEmbed(tx as unknown as Db, "content", contentId);
+    return { row, statusChanged };
+  });
+}
+
+type TrackedRow = { id: string; source_url: string };
+
+/** Fetch one row's issue and write it. */
+async function refreshRow(
+  db: Db,
+  row: TrackedRow,
+  source: IssueSource,
+  apiKey: string,
+  fetchImpl: typeof fetch,
+  compilingItemId?: string,
+): Promise<"failed" | "redacted" | "refreshed" | "status-changed"> {
+  const snap = await source.snapshot(row.source_url, apiKey, fetchImpl);
+  if (!snap) return "failed"; // keep the cache
+  const written = await writeSnapshot(db, row.id, snap, compilingItemId);
+  if (!written) return "redacted"; // during the fetch
+  return written.statusChanged ? "status-changed" : "refreshed";
+}
 
 /**
  * Re-fetch one source's issues tracked by this item, oldest-refreshed first.
@@ -158,7 +214,7 @@ export async function refreshTrackedIssues(
 
   const tracked = (
     await db.execute(sql`
-      SELECT c.id, c.source_url, c.title, c.body
+      SELECT c.id, c.source_url
         FROM contents c
         JOIN links l ON l.to_type='content' AND l.to_id=c.id
                     AND l.from_type='item' AND l.from_id=${itemId}::uuid
@@ -169,21 +225,51 @@ export async function refreshTrackedIssues(
   ).rows as unknown as TrackedRow[];
 
   const results = await Promise.all(
-    tracked.map(async (row) => {
-      const snap = await source.snapshot(row.source_url, apiKey, fetchImpl);
-      if (!snap) return false; // keep the cache
-      const changed = snap.title !== row.title || snap.body !== row.body;
-      const written = await db
-        .update(contents)
-        .set({ title: snap.title, body: snap.body, sourceUrl: snap.url, updatedAt: new Date() })
-        .where(and(eq(contents.id, row.id), isNull(contents.redactedAt)))
-        .returning({ id: contents.id });
-      if (!written.length) return false; // redacted during the fetch
-      // Re-embed only when the text actually moved.
-      if (changed) await enqueueEmbed(db, "content", row.id);
-      return true;
-    }),
+    tracked.map((row) => refreshRow(db, row, source, apiKey, fetchImpl, itemId)),
   );
 
-  return results.filter(Boolean).length;
+  return results.filter((r) => r === "refreshed" || r === "status-changed").length;
+}
+
+export type SweepCounts = { refreshed: number; failed: number; changed: number };
+
+/** Every tracked issue of one source, sequentially, pausing between rows for the
+ *  API's rate limit. `changed` counts rows whose status moved. */
+export async function refreshAllOfSource(
+  db: Db,
+  source: IssueSource,
+  apiKey: string,
+  fetchImpl: typeof fetch,
+  pauseMs: number,
+): Promise<SweepCounts> {
+  const tracked = (
+    await db.execute(sql`
+      SELECT c.id, c.source_url
+        FROM contents c
+       WHERE c.source_type=${source.sourceType} AND c.redacted_at IS NULL
+         AND EXISTS (SELECT 1 FROM links l WHERE l.from_type='item' AND l.to_type='content'
+                        AND l.to_id=c.id AND l.link_type=${TRACKS_LINK_TYPE})
+       ORDER BY c.updated_at ASC`)
+  ).rows as unknown as TrackedRow[];
+
+  const counts: SweepCounts = { refreshed: 0, failed: 0, changed: 0 };
+  for (const row of tracked) {
+    const outcome = await refreshRow(db, row, source, apiKey, fetchImpl)
+      .then((result) => {
+        // A source may fail without logging anything, so name the row here.
+        if (result === "failed") console.warn(`tracked issue sweep: content ${row.id} failed (no snapshot)`);
+        return result;
+      })
+      .catch((err) => {
+        // Never the message: a query error carries the title and body.
+        const { name, code, cause } = err as { name?: string; code?: string; cause?: { code?: string } };
+        console.warn(`tracked issue sweep: content ${row.id} failed (${name} ${code ?? cause?.code ?? "no code"})`);
+        return "failed" as const;
+      });
+    if (outcome === "failed") counts.failed++;
+    else if (outcome !== "redacted") counts.refreshed++;
+    if (outcome === "status-changed") counts.changed++;
+    await new Promise((resolve) => setTimeout(resolve, pauseMs));
+  }
+  return counts;
 }

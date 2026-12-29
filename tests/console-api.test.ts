@@ -261,7 +261,7 @@ describe("board + items", () => {
     ]);
 
     const board = (await (await fetch(`${baseUrl}/api/v1/board/${boardId}`, { headers: H })).json()) as {
-      items_by_status: Record<string, { id: string; trackedIssues?: { contentId: string; identifier: string; title: string; url: string }[] }[]>;
+      items_by_status: Record<string, { id: string; trackedIssues?: { contentId: string; identifier: string; title: string; url: string; status: string | null }[] }[]>;
     };
     const row = Object.values(board.items_by_status)
       .flat()
@@ -274,6 +274,7 @@ describe("board + items", () => {
         identifier: "ENG-2061",
         title: "ENG-2061 — [Epic] Checkout revamp",
         url: "https://linear.app/acme/issue/ENG-2061",
+        status: null,
       },
     ]);
   });

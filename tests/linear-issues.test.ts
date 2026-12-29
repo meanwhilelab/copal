@@ -28,6 +28,8 @@ const issue = (identifier: string, title: string, description: string | null, ch
   children: { nodes: children },
 });
 
+const status = "Status: In Progress · updated 2026-08-10";
+
 const gql = (payload: unknown, ok = true): typeof fetch =>
   (async () => ({ ok, json: async () => payload })) as unknown as typeof fetch;
 const dead: typeof fetch = (async () => {
@@ -76,7 +78,7 @@ describe("attachLinearIssue", () => {
     expect(content.sourceType).toBe("linear");
     expect(content.title).toBe("ENG-1 — Rework retries");
     expect(content.sourceUrl).toBe(url("ENG-1"));
-    expect(content.body).toBe("Parent.");
+    expect(content.body).toBe(`${status}\nParent.`);
     expect(content.catalogue).toBeNull();
     expect(link.linkType).toBe(LINEAR_LINK_TYPE);
     expect(link.fromId).toBe(item.id);
@@ -144,7 +146,7 @@ describe("attachLinearIssue", () => {
     const item = await createItem(db, boardId, { name: "keep-good" });
     await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-11") }, "k", gql({ data: { issue: issue("ENG-11", "Good", "Kept.") } }));
     const { content } = await attachLinearIssue(db, writer, { itemId: item.id, url: url("ENG-11") }, "k", dead);
-    expect(content.body).toBe("Kept.");
+    expect(content.body).toBe(`${status}\nKept.`);
     expect(content.title).toBe("ENG-11 — Good");
   });
 
@@ -233,7 +235,7 @@ describe("refreshLinearIssues", () => {
 
     expect(n).toBe(1);
     const row = await db.query.contents.findFirst({ where: eq(contents.id, content.id) });
-    expect(row!.body).toBe("New body.");
+    expect(row!.body).toBe(`${status}\nNew body.`);
     expect(row!.title).toBe("ENG-20 — After");
   });
 
@@ -244,7 +246,7 @@ describe("refreshLinearIssues", () => {
     await refreshLinearIssues(db, item.id, "k", dead);
 
     const row = await db.query.contents.findFirst({ where: eq(contents.id, content.id) });
-    expect(row!.body).toBe("Cached body.");
+    expect(row!.body).toBe(`${status}\nCached body.`);
   });
 
   it("is a no-op without an API key", async () => {

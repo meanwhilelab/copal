@@ -5,6 +5,8 @@
 // silently — a bad URL or any fetch failure must never break a compile, only
 // leave the last good snapshot in place.
 
+import { statusLine } from "./issue-status.js";
+
 const LINEAR_ISSUE_PATH_RE = /^\/([^/]+)\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:\/.*)?$/;
 
 /** Split a Linear issue URL into its org slug and issue identifier, tolerating a
@@ -125,7 +127,7 @@ function flatten(node: LinearIssueNode, depth: number, acc: { node: LinearIssueN
 }
 
 /** Render an issue tree to the text stored in contents.body — the root's
- *  description followed by a depth-first, indented sub-issue outline. Both caps
+ *  status and description followed by a depth-first, indented sub-issue outline. Both caps
  *  announce themselves when they bite: a silent truncation would tell the model
  *  the tree is complete when it isn't. */
 export function renderLinearIssueTree(root: LinearIssueNode): string {
@@ -144,6 +146,6 @@ export function renderLinearIssueTree(root: LinearIssueNode): string {
   });
   const omitted = all.length - shown.length;
   if (omitted > 0) lines.push(`… ${omitted} further sub-issues not shown`);
-  const body = [head, ...lines].join("\n");
+  const body = [statusLine(root.state, root.updatedAt), head, ...lines].join("\n");
   return body.length > LINEAR_BODY_CAP ? `${body.slice(0, LINEAR_BODY_CAP)}\n… truncated` : body;
 }

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { config } from "../config.js";
 import type { AuthedClient } from "../core/auth.js";
 import { hasScope } from "../core/auth.js";
-import { createBoard, getBoard, listBoards } from "../core/boards.js";
+import { compactBoard, createBoard, getBoard, listBoards } from "../core/boards.js";
 import { saveContent } from "../core/contents.js";
 import { getContext, type Anchor } from "../core/context.js";
 import { promoteIdea, saveIdea, touchIdea } from "../core/ideas.js";
@@ -85,10 +85,12 @@ export function buildMcpServer(db: Db, client: AuthedClient): McpServer {
   server.registerTool(
     "get_board",
     {
-      description: "One board with its non-sunk items grouped by status." + CONTRACT,
+      description:
+        "One board with its non-sunk items grouped by status, as a compact list; use get_object for an item's full text and search to find an item by its content." +
+        CONTRACT,
       inputSchema: { board_id: z.string().uuid() },
     },
-    guarded(false, ({ board_id }) => getBoard(db, board_id as string)),
+    guarded(false, async ({ board_id }) => compactBoard(await getBoard(db, board_id as string))),
   );
 
   server.registerTool(

@@ -120,6 +120,7 @@ describe("getObject: tracked Linear issues", () => {
         identifier: "ENG-2061",
         title: "ENG-2061 — [Epic] Checkout revamp",
         url: "https://linear.app/acme/issue/ENG-2061",
+        status: null,
       },
     ]);
 
